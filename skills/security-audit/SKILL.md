@@ -7,6 +7,15 @@ description: Assess defensive controls in authorized local code and configuratio
 
 Main session only. Read the adjacent contract.md and apply its complete process. In the source checkout use ../review-output-contract.md. Agree on scope from the request. Default to changed code and directly related controls. Identify assets, audiences, trust boundaries, deployment model, privilege levels and applicable compliance requirements. Infer web, PHP and infrastructure scope from actual manifests and configuration. Keep assessment local and defensive. No probing external systems, exploit development, authentication attempts, cryptanalysis, credential extraction or disclosure. Use synthetic inputs for authorized verification.
 
+Prepare a short threat briefing even for a single script. Identify who controls the input, the asset, the boundary crossed, the allowed operation and the expected refusal. Separate verified safeguards from deployment assumptions. Give relevant details to each role, including follow-ups. Use the narrowest available read permissions and trusted, sanitized evidence.
+
+Read only the applicable sections of adjacent references and pass the relevant checks to the assigned reviewers.
+
+- For browser, HTTP or PHP code use [web.md](web.md). PHP alone does not imply a web deployment. Give relevant PHP checks to roles 1 and 2 even without a web role.
+- For infrastructure, CI or dependency changes use [infrastructure.md](infrastructure.md). Include relevant lockfile evidence when authorized.
+
+Skip unrelated references. Disclose missing applicable guidance and use the shared coverage rule. Absence of a tool or configuration in the checkout alone does not establish a control failure.
+
 Run six independent first-round roles plus role 7 for web projects under the shared contract.
 
 1. Input validation and safe handling at parsing, database, command and template boundaries.
@@ -23,4 +32,8 @@ Include this instruction in every reviewer brief, including follow-ups.
 
 The coordinator must independently check these tradeoffs. Separate deferred hardening from required fixes. Keep unresolved risks in the severity counts and verdict regardless of remediation cost. Optional hardening alone does not warrant another round.
 
-Report the boundary, existing safeguard, gap, concrete impact, safe verification and mitigation for each finding. Use critical/high/medium/low, mapping high to major for remediation. Give severity counts and a verdict of `fail` for any critical, `conditional-pass` for remaining high, otherwise `pass`. Distinguish unchecked controls from passing controls. Map requested compliance concerns without certifying compliance. Follow-up roles cover (A) changed controls and (B) adjacent boundaries and regression tests.
+For each material control check a permitted operation and an expected refusal, including absence of unauthorized state changes or disclosure. Distinguish verified, failed, unchecked and inapplicable controls with evidence. State which results are static and which were observed. After the verdict give the briefing, then each finding's boundary, safeguard, gap, concrete impact, safe verification and mitigation. Map requested compliance concerns only to verified, versioned requirements. Never certify compliance.
+
+Grade credible exposure after existing controls. Critical means readily reachable severe harm such as widespread loss of protected data. High means significant unauthorized access, execution or modification under realistic prerequisites. Medium means a demonstrated but limited impact or substantial constraints on exposure. Low means a narrow gap with little direct harm. Map high to major for remediation.
+
+Give severity counts. Use `fail` for any critical, then `conditional-pass` for remaining high, then `incomplete` for a material gap, otherwise `pass`. Follow-up roles cover (A) changed controls and (B) adjacent boundaries and regression tests.

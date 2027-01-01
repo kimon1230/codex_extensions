@@ -1,9 +1,18 @@
 #requires -Version 5.1
 $ErrorActionPreference = 'Stop'
-$installer = Join-Path (Split-Path -Parent $PSScriptRoot) 'install.ps1'
+$repo = Split-Path -Parent $PSScriptRoot
+$installer = Join-Path $repo 'install.ps1'
 $originalProfile = $env:USERPROFILE
 $originalCodex = $env:CODEX_HOME
 $root = Join-Path ([IO.Path]::GetTempPath()) ("codex test " + [guid]::NewGuid())
+
+function Assert-InstalledText([string] $Content, [string] $Source) {
+    $expected = [IO.File]::ReadAllText((Join-Path $repo $Source))
+    $expected += "`n<!-- Installed by codex_extensions/install.ps1 -->`n"
+    if (-not [string]::Equals($Content, $expected, [StringComparison]::Ordinal)) {
+        throw "Installed text doesn't match $Source and the installer marker"
+    }
+}
 
 function Assert-InstallConflict([string] $Filename, [switch] $Uninstall) {
     try {
@@ -23,14 +32,32 @@ try {
     & $installer
     & $installer
     $original = [IO.File]::ReadAllText($target)
+    Assert-InstalledText $original 'global/AGENTS.md'
     if (-not $original.StartsWith('# Global development instructions')) { throw 'Wrong instructions' }
     foreach ($name in 'critical-review', 'code-review', 'security-audit', 'implement-batch') {
         $skill = [IO.File]::ReadAllText((Join-Path $skills "$name/SKILL.md"))
+        Assert-InstalledText $skill "skills/$name/SKILL.md"
         if (-not $skill.Contains("name: $name")) { throw "Wrong skill: $name" }
         if ($name -ne 'implement-batch') {
             $contract = [IO.File]::ReadAllText((Join-Path $skills "$name/contract.md"))
+            Assert-InstalledText $contract 'skills/review-output-contract.md'
             if (-not $contract.StartsWith('# Shared review contract')) { throw "Wrong contract: $name" }
         }
+    }
+    foreach ($relative in 'code-review/languages.md', 'security-audit/web.md', 'security-audit/infrastructure.md') {
+        $path = Join-Path $skills $relative
+        $reference = [IO.File]::ReadAllText($path)
+        Assert-InstalledText $reference "skills/$relative"
+        [IO.File]::WriteAllText($path, 'mine')
+        $filename = [IO.Path]::GetFileName($path)
+        Assert-InstallConflict $filename -Uninstall
+        if ([IO.File]::ReadAllText($target) -cne $original) { throw 'Partial removal' }
+        [IO.File]::Delete($target)
+        Assert-InstallConflict $filename
+        if (Test-Path -LiteralPath $target) { throw 'Partial installation' }
+        if ([IO.File]::ReadAllText($path) -cne 'mine') { throw "Lost edits to $relative" }
+        [IO.File]::WriteAllText($target, $original)
+        [IO.File]::WriteAllText($path, $reference)
     }
     if (Test-Path -LiteralPath (Join-Path $skills 'save')) { throw 'Unexpected save skill' }
     [IO.File]::AppendAllText($target, 'personal')

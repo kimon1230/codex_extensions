@@ -5,14 +5,18 @@ description: Review a plan or design before implementation, including assumption
 
 # Critical review
 
-Main session only. Read the adjacent contract.md and apply its complete review process. In the source checkout use ../review-output-contract.md. Use the named plan or the plan just created. Otherwise resolve the project as for $save, list Markdown plans in the corresponding Codex plans directory, exclude decision logs and confirm the inferred target. Report missing plans.
+Main session only. Read the adjacent contract.md and apply its complete review process. In the source checkout use ../review-output-contract.md. Use the named plan or the plan just created. Otherwise resolve the project as for $save, list Markdown plans in the corresponding Codex plans directory, exclude decision logs and confirm the inferred target.
+
+If the plan is unavailable, mark coverage incomplete, identify the missing input and retain unresolved findings by ID and severity. Apply the verdict rule below and pause until the plan is available.
+
+First extract the user outcome, non-negotiable constraints and success criteria from the request. Compare them with the plan. Label assumptions and distinguish design choices from requirements. Give each reviewer that context.
 
 Run four independent first-round roles under the shared contract.
 
 1. Correctness and logic. Check requirements, assumptions, contradictions, interfaces and data shapes against the implementation.
-2. Robustness. Check boundaries, malformed inputs, failure recovery, concurrency, portability and data preservation.
-3. Feasibility and performance. Check dependency availability, sequencing, complexity, cost and simpler alternatives.
-4. Completeness and tests. Map each requirement to an observable acceptance check, identify missing integration cases, rollout and rollback steps.
+2. Robustness. Check boundaries, malformed inputs, retries, concurrency, portability and data preservation. What remains after a partial failure? Can the user recover safely?
+3. Feasibility and performance. Challenge the assumption most likely to invalidate the approach. Check dependencies, sequencing, cost and simpler alternatives, including doing less or reusing existing behavior.
+4. Completeness and tests. Map each requirement to observable success and relevant failure checks. Walk the primary user journey, including defaults, accessibility, feedback and recovery. For integrations or persistent changes check rollout, failure signals and rollback where applicable.
 
 Include this instruction in every reviewer brief, including follow-ups.
 
@@ -20,4 +24,8 @@ Include this instruction in every reviewer brief, including follow-ups.
 
 The coordinator must independently check these tradeoffs. Separate deferred improvements from required revisions. Keep unmet requirements visible in the verdict. Deferred improvements alone do not warrant another round.
 
-Include the document section, violated requirement and proposed text or acceptance test in each finding. Report the plan path and verdict `clean` or `needs-revision`. Upon approval, revise the plan in place, preserve prior decisions and append the rationale for accepted and rejected findings to decision-log.md under the project plans directory. Track revision numbers. For subsequent rounds review (A) correctness and edge cases and (B) feasibility and test completeness. Summarize approved changes. Plan review alone does not authorize implementation.
+Include the document section, violated requirement and proposed text or acceptance test in each finding. Report the plan path and revision. Use `needs-revision` for any critical or major finding, otherwise `incomplete` for a material gap or `clean` for complete coverage.
+
+Revise the plan in place only upon approval. Increment the revision and summarize the changes. Preserve prior decisions. Where logging is authorized, append accepted, rejected and deferred decisions to the project's decision-log.md after each decision. Include plan revision, finding ID, disposition, actual rationale, alternatives discussed and any condition for reconsideration. Never invent a reason. Honor no-write requests and report unsaved decisions in chat. Revisit deferred options only with relevant new evidence.
+
+For subsequent rounds review (A) correctness and edge cases and (B) feasibility and test completeness. Plan review alone does not authorize implementation.

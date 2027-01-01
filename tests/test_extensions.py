@@ -182,7 +182,11 @@ class Extensions(unittest.TestCase):
             "code-review",
             "implement-batch",
         ):
-            doc = (skills / name / "SKILL.md").read_text()
+            path = skills / name / "SKILL.md"
+            self.assertEqual(
+                path.read_bytes(), (ROOT / "skills" / name / "SKILL.md").read_bytes()
+            )
+            doc = path.read_text()
             self.assertIn(f"name: {name}\n", doc)
             self.assertNotIn("~/.claude", doc)
             if name == "implement-batch":
@@ -195,7 +199,12 @@ class Extensions(unittest.TestCase):
                     self.assertIn(f"STATUS: {status} ", doc)
             else:
                 self.assertIn("contract.md", doc)
-                contract = (skills / name / "contract.md").read_text()
+                path = skills / name / "contract.md"
+                self.assertEqual(
+                    path.read_bytes(),
+                    (ROOT / "skills/review-output-contract.md").read_bytes(),
+                )
+                contract = path.read_text()
                 for fragment in (
                     "scope-and-context",
                     "findings-format",
@@ -226,6 +235,36 @@ class Extensions(unittest.TestCase):
         self.install("sessions", remove=True)
         self.install("security", remove=True)
         self.assertEqual(self.config.read_bytes(), b"")
+
+    def test_workflow_references(self) -> None:
+        before = self.config.read_bytes()
+        self.install("workflows")
+        installed = self.config.read_bytes()
+        skills = self.home / ".agents/skills"
+
+        def snapshot() -> dict[Path, bytes]:
+            return {p: p.read_bytes() for p in skills.rglob("*") if p.is_file()}
+
+        for relative in (
+            "code-review/languages.md",
+            "security-audit/web.md",
+            "security-audit/infrastructure.md",
+        ):
+            with self.subTest(reference=relative):
+                path = skills / relative
+                source = (ROOT / "skills" / relative).read_bytes()
+                self.assertEqual(path.read_bytes(), source)
+                path.write_text("user")
+                edited = snapshot()
+                for remove in (False, True):
+                    self.install("workflows", remove=remove, ok=False)
+                    self.assertEqual(self.config.read_bytes(), installed)
+                    self.assertEqual(snapshot(), edited)
+                path.write_bytes(source)
+        self.install("workflows", remove=True)
+        self.install("workflows", remove=True)
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertFalse(any(skills.iterdir()))
 
     def test_conflicting_skill(self):
         path = self.home / ".agents/skills/code-review"

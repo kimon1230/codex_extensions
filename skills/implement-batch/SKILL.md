@@ -11,6 +11,8 @@ Main session only. Accept a plan path and optional positive batch number. Preser
 
 Use the named plan or the active plan in the latest checkpoint. Otherwise resolve the project as for $save and list Markdown plans by recency under the Codex plans directory. Exclude decision logs. Ask when the plan is missing or ambiguous. If inferring the next unfinished batch, confirm it unless the user already authorized the sequence. Verify prior batches on disk, mandatory $critical-review and required approvals before implementation.
 
+Do not advance on a required plan review with unresolved blockers or incomplete coverage. Identify the outstanding decision or missing evidence and resume once resolved.
+
 Extract deliverables, affected paths, acceptance tests and dependencies. Check status including untracked files and record baseline failures. Read relevant source and CI. Flag a task meeting two or more criteria below and recommend splitting it. The user can override the recommendation.
 
 - More than five files
@@ -37,6 +39,8 @@ Read every report and inspect actual changes. Resolve concerns explicitly. Suppl
 Run documented full tests, formatting checks, lint without fixes and type checks. Verify hook results before relying on them. Use the project virtual environment. Handle failures in the main session. After three failed attempts on a problem stop and explain the evidence. Count a cascade strike when a distinct repair breaks a previously passing module, excluding shared fixture failures. Report the running count on failures and stop at three strikes per batch for a design reassessment.
 
 Apply $code-review for more than three changed source files and $security-audit for input handling, authentication or external integrations. Follow their remediation approval gates. Avoid claiming independent validation if unavailable.
+
+A required review with unresolved blockers or incomplete coverage leaves the batch blocked. Preserve confirmed findings alongside any gaps and give the smallest next check. A `conditional-pass` still has blockers.
 
 ## 4. Hand off
 

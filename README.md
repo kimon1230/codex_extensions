@@ -6,9 +6,13 @@
 [![Black](https://img.shields.io/badge/Code%20style-Black-000000)](DEVELOPER.md#testing)
 [![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-Custom hooks, skills, rules, and a permission profile for Codex.
+Codex Extensions is a set of instructions and tools for OpenAI Codex. Install it once for your user account to give Codex the same ground rules across your repositories. You can then start each chat with the task at hand.
 
-[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
+The [global instructions](global/AGENTS.md) ask Codex to preserve your work, follow each project's conventions, plan substantial changes, and report which checks passed, failed, or were skipped. You keep control of commits and pushes.
+
+The Windows installer also includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these workflows separately. [Linux extras](#linux-extras) let you restrict file and network access, save progress between sessions, and run Python checks automatically.
+
+[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
 ## Linux and macOS quick start
 
@@ -92,17 +96,49 @@ The [Python hooks](security/python_hooks.py) run only in [explicitly enabled rep
 
 ## Skills
 
-Invoke a skill by name in Codex. Windows installs the four review and implementation skills together. On Linux use `--workflows` for those four and `--sessions` for `$save`. On macOS see [workflow setup](#macos-workflows).
+Type an installed skill's name in a Codex prompt and tell it what to work on. These examples follow a file importer from planning through review.
 
 | Skill | Purpose | Example prompt |
 | --- | --- | --- |
-| [`$save`](skills/save/SKILL.md) | Record decisions, evidence, and next steps | `$save Record the parser decision and remaining rollout check.` |
-| [`$critical-review`](skills/critical-review/SKILL.md) | Check a plan before implementation | `$critical-review Check the import plan for missing acceptance tests.` |
+| [`$critical-review`](skills/critical-review/SKILL.md) | Check a plan before implementation | `$critical-review Does the import plan cover recovery from a malformed row?` |
 | [`$implement-batch`](skills/implement-batch/SKILL.md) | Coordinate one approved batch and validate the combined changes | `$implement-batch Implement batch 1 of the import plan.` |
+| [`$code-review`](skills/code-review/SKILL.md) | Check correctness, design, performance, and tests | `$code-review Check whether a failed import can leave partial data behind.` |
 | [`$security-audit`](skills/security-audit/SKILL.md) | Assess security risks and verify proposed fixes | `$security-audit Review how the importer handles untrusted files.` |
-| [`$code-review`](skills/code-review/SKILL.md) | Check correctness, design, performance, and tests | `$code-review Review the current changes, including untracked files.` |
+| [`$save`](skills/save/SKILL.md) | Record decisions, evidence, and next steps | `$save Record the parser decision and remaining rollout check.` |
 
-The three review skills share a [review contract](skills/review-output-contract.md). Reviewers assess realistic failure scenarios, impact, and repair costs. Optional hardening stays separate from numbered findings. Reviewers ask for approval before remediation and focus follow-ups on the fixes and potential regressions.
+The first four skills come with the [Windows installer](#windows-quick-start) and can be [copied manually on macOS](#macos-workflows). On Linux, follow the [setup steps](#linux-extras) for `--workflows` and, if you want `$save`, `--sessions`. Both require the [security profile](#security), which disables sandbox network access by default.
+
+### How reviews work
+
+You can request any review directly. The [global instructions](global/AGENTS.md) also tell Codex when to use each review during development.
+
+- **Plan review** checks each plan before Codex presents it to you.
+- **Code review** applies when more than three source files change. Generated and vendored files, build outputs, lockfiles, and fixtures don't count.
+- **Security review** applies to authentication, input handling, or external integrations, even in a single file. A change can require both code and security review.
+
+If a review skill is unavailable, the instructions ask Codex to say so, perform the checks it can, and label the result as self-review.
+
+The three reviews share a [review contract](skills/review-output-contract.md). Codex checks whether each reported problem can occur in practice, weighs the impact against the cost of fixing it, and merges duplicate reports. Optional hardening stays separate from numbered findings.
+
+Code and security reviewers consult [language](skills/code-review/languages.md), [web and PHP](skills/security-audit/web.md), and [infrastructure and CI](skills/security-audit/infrastructure.md) checks only when applicable. The [Developer Guide](DEVELOPER.md#subagent-model-selection) describes the reviewer roles.
+
+Codex asks for approval before making repairs. That approval covers fixes and follow-up checks within the agreed scope. Changes to the design, scope, or public behavior need separate approval.
+
+### Reading the result
+
+Read the **verdict** and **coverage** together. The verdict tells you whether anything blocks progress. Coverage tells you whether Codex could complete the required checks for the agreed scope.
+
+| Verdict | What it means |
+| --- | --- |
+| `clean` (plan) or `pass` (code or security) | Coverage is complete and no blocking findings remain. Check any residual risks before proceeding. |
+| `incomplete` | No blocker was confirmed, but required evidence is missing. The report identifies the next check. |
+| `needs-revision` | The plan has a critical or major finding. |
+| `conditional-pass` | **Blocking findings remain.** At least one major code issue or high-severity security issue remains open, with no critical finding. |
+| `fail` | The code or security review found a critical issue that remains open. |
+
+If a required import test stops before it checks for partial data, coverage is incomplete. With no confirmed blocker, the verdict is `incomplete`. If a separate check confirms critical data loss, the report says `fail` with `coverage incomplete`.
+
+`$implement-batch` pauses when a required review has open blockers or incomplete coverage. A passing review alone doesn't authorize implementation.
 
 ## Rules
 
@@ -301,7 +337,7 @@ The [quick start](#linux-and-macos-quick-start) links the global instructions fo
 
 To add optional [skills](https://developers.openai.com/codex/skills/), use Finder's **Go → Go to Folder** to open your home folder. Create `~/.agents/skills/` if needed.
 
-1. Copy the desired directories from [skills/](skills/) into `~/.agents/skills/`. Choose `critical-review`, `code-review`, `security-audit`, or `implement-batch`. Preserve any existing skills.
+1. Copy the desired directories from [skills/](skills/) into `~/.agents/skills/`. Choose `critical-review`, `code-review`, `security-audit`, or `implement-batch`. Preserve any existing skills. Keep `languages.md` beside the code review skill and both `web.md` and `infrastructure.md` beside the security skill.
 2. For each review skill, copy [review-output-contract.md](skills/review-output-contract.md) beside its `SKILL.md` and name the copy `contract.md`.
 3. Restart Codex. Refresh these copies after updating the checkout. To uninstall, remove only the files you copied.
 

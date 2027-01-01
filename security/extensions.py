@@ -32,14 +32,16 @@ def package(kind: str) -> tuple[dict[Path, bytes], bytes]:
             )
     else:
         source = SOURCE.parent / "skills"
-        for skill in (
-            "critical-review",
-            "code-review",
-            "security-audit",
-            "implement-batch",
-        ):
+        workflows = {
+            "critical-review": ("SKILL.md",),
+            "code-review": ("SKILL.md", "languages.md"),
+            "security-audit": ("SKILL.md", "web.md", "infrastructure.md"),
+            "implement-batch": ("SKILL.md",),
+        }
+        for skill, names in workflows.items():
             dest = Path.home() / ".agents/skills" / skill
-            files[dest / "SKILL.md"] = (source / skill / "SKILL.md").read_bytes()
+            for name in names:
+                files[dest / name] = (source / skill / name).read_bytes()
             if skill != "implement-batch":
                 files[dest / "contract.md"] = (
                     source / "review-output-contract.md"

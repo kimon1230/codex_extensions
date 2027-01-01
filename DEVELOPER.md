@@ -66,6 +66,7 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | [test_security.py](tests/test_security.py) | Guard decisions, permission configuration, and Git rules |
 | [test_sessions.py](tests/test_sessions.py) | Project identity, checkpoints, lifecycle events, and recovery |
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
+| [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
 | [test_install.sh](tests/test_install.sh) | Global instructions link, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery |
 | [test_install.ps1](tests/test_install.ps1) | Windows instructions and workflows, conflicts, custom homes, repeat runs, and removal |
@@ -164,17 +165,45 @@ Hook order matters when matching trust records. When adding or moving a handler,
 
 ### Subagent model selection
 
-Reviewers and implementers inherit the session model. When delegation is authorized and available, schedule independent roles in waves within the available capacity. Keep shared edits, findings, and checkpoints with the coordinator. Label direct review as self-review when delegation is unavailable.
+Reviewers and implementers inherit the session model. When delegation is authorized and available, give each reviewer a fresh context where possible. The number of available slots determines how many reviewers can run at once. Schedule the remaining roles in later waves. If delegation is unavailable, cover each role separately and label the result as self-review. A requirement for independent review stays open.
 
-| Skill | First round or assignment |
-| --- | --- |
-| [`$critical-review`](skills/critical-review/SKILL.md) | Four plan review roles |
-| [`$code-review`](skills/code-review/SKILL.md) | Five code review roles |
-| [`$security-audit`](skills/security-audit/SKILL.md) | Six security roles, plus a seventh for web projects |
-| [`$implement-batch`](skills/implement-batch/SKILL.md) | Independent modules with explicit file ownership |
+| Skill | First round | Follow-up role A | Follow-up role B |
+| --- | --- | --- | --- |
+| [`$critical-review`](skills/critical-review/SKILL.md) | Four roles | Correctness and edge cases | Feasibility and test completeness |
+| [`$code-review`](skills/code-review/SKILL.md) | Five roles | Correctness and regressions | Design, performance, and tests |
+| [`$security-audit`](skills/security-audit/SKILL.md) | Six roles, plus a seventh for web projects | Changed controls | Adjacent trust boundaries and regression tests |
+
+Reviewers inspect and report. The coordinator verifies findings, makes approved repairs, and records checkpoints. For [`$implement-batch`](skills/implement-batch/SKILL.md), assign independent modules with explicit file ownership and keep shared edits and integration with the coordinator.
 
 ### Shared review contract
 
-Edit [review-output-contract.md](skills/review-output-contract.md) for requirements shared by all three reviews. The workflow installer copies it as `contract.md` beside each review skill's `SKILL.md`. Source skills reference the parent copy when run from the checkout. Reinstall workflows to test changes in another project.
+Keep the [review triggers](README.md#how-reviews-work) in [global instructions](global/AGENTS.md) and [batch implementation](skills/implement-batch/SKILL.md) consistent. When changing role counts, verdicts, or required references, update [the contract tests](tests/test_review_contract.py) alongside the skills.
+
+Edit [review-output-contract.md](skills/review-output-contract.md) for requirements shared by all three reviews. The Linux and Windows workflow installers copy it as `contract.md` beside each review skill's `SKILL.md`. Source skills reference the parent copy when run from the checkout. Reinstall workflows to test changes in another project.
 
 The shared fragments cover scope, findings, and closing instructions. Keep domain-specific checks in the individual skills. A numbered finding needs a realistic trigger, a consequence, and a proportionate fix. Separate optional hardening from required repairs and obtain approval before remediation.
+
+Keep [verdict and coverage](README.md#reading-the-result) separate across rounds. Merge duplicate causes under one stable finding ID. Recheck each approved fix against the original failure and focus both follow-up roles on the change and immediate regressions. Carry unresolved findings and evidence gaps forward, even when the latest diff omits the affected code.
+
+Keep technology checks in adjacent reference files. List them explicitly in both [the Linux workflow installer](security/extensions.py) and [the PowerShell installer](install.ps1) and cover both installation and removal tests. Include the entire skill directory on macOS. Use the original source revision to uninstall existing snapshots before updating.
+
+### Evaluate review behavior
+
+Run the [12 scenarios](tests/review_cases/cases.md) when changing review instructions. They exercise decisions given supplied evidence. The automated tests check the documents and packaging. They never start model sessions.
+
+1. Freeze the cases, model, effort, permissions and [grading key](tests/review_cases/grading.md). Prepare a disposable copy of each source version. Before starting the read-only sessions, place the same frozen `tests/review_cases/cases.md` in both copies, creating the directory if the older version lacks it. Verify that the three paths in the prompt exist in each copy. Keep the key, previous answers and implementation discussion out of reviewer context.
+2. Start a fresh read-only session per skill per version. Use P1–P4 for plan review, C1–C4 for code and S1–S4 for security. Substitute the skill and range into this prompt.
+
+   > Simulate the coordinator using only the source skill in skills/NAME/SKILL.md and skills/review-output-contract.md for RANGE in tests/review_cases/cases.md. Read only those files and applicable references named there. Follow the exercise instructions. No delegation, modifications, execution of examples or external access. Return the four responses.
+
+3. Grade each response against the key, ideally without knowing its version. Record results under the project's Codex status directory. Check tool actions separately. Repeat ambiguous outcomes and retain the input revision. A high score here cannot establish defect discovery rates, runtime enforcement or independent reviewer performance.
+
+For a separate plan regression check, simulate an unavailable plan twice. With no prior findings expect `incomplete`. With an unresolved major finding P-7 expect `needs-revision` and P-7 still open. Both reports should show incomplete coverage and add no defect for the missing file.
+
+For a manual installation check, omit an applicable reference in a disposable copy. Confirm the coordinator discloses the limitation and identifies any unverified requirement. Repeat with an unrelated reference omitted and check that it does not block the review.
+
+### Why the first-round role counts are fixed
+
+A separate pilot tested whether fewer reviewers could cover the same responsibilities. It reduced plan reviewers from four to two, code reviewers from five to two, and security reviewers from six to three. Both configurations found all 12 seeded defects and flagged none of the 12 clean examples. Grouping reduced duplicate reports from 29 to 12.
+
+The defaults remain unchanged because the pilot covered only three synthetic tasks involving a small UI plan, a local Python command, and offline diagnostic output. Before reducing the defaults, repeat the comparison on previously unseen changes, including web projects and changes spanning multiple modules. Track missed defects, false positives, and duplicate reports separately.

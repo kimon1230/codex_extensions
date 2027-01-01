@@ -45,10 +45,18 @@ if (-not $Uninstall -and (Test-Path -LiteralPath (Join-Path $codexHome 'AGENTS.o
 
 $files = [ordered]@{}
 $files[(Join-Path $codexHome 'AGENTS.md')] = 'global/AGENTS.md'
-foreach ($name in 'critical-review', 'code-review', 'security-audit', 'implement-batch') {
+$workflows = [ordered]@{
+    'critical-review' = @('SKILL.md')
+    'code-review' = @('SKILL.md', 'languages.md')
+    'security-audit' = @('SKILL.md', 'web.md', 'infrastructure.md')
+    'implement-batch' = @('SKILL.md')
+}
+foreach ($name in $workflows.Keys) {
     $folder = Join-Path $skills $name
     Assert-CodexDestination $folder
-    $files[(Join-Path $folder 'SKILL.md')] = "skills/$name/SKILL.md"
+    foreach ($file in $workflows[$name]) {
+        $files[(Join-Path $folder $file)] = "skills/$name/$file"
+    }
     if ($name -ne 'implement-batch') {
         $files[(Join-Path $folder 'contract.md')] = 'skills/review-output-contract.md'
     }
