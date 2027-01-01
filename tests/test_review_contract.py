@@ -46,6 +46,18 @@ def test_review_outcomes_reach_batch_coordinator() -> None:
     assert "incomplete coverage" in batch
 
 
+@pytest.mark.parametrize("skill", ["critical-review", "implement-batch"])
+def test_plan_workflows_require_checkpoint_helper(skill: str) -> None:
+    guidance = (SKILLS / skill / "SKILL.md").read_text(encoding="utf-8")
+    assert "$save is required" in guidance and "session.py" in guidance
+    assert "$save's `paths`" in guidance and "readable plan" in guidance
+    assert "unsaved" in guidance
+    if skill == "implement-batch":
+        handoff = guidance.split("## 4. Hand off")[1]
+        assert "Invoke $save from the main session" in handoff
+        assert "both histories" in handoff and "unsaved checkpoint in chat" in handoff
+
+
 def test_every_exercise_has_one_grade() -> None:
     cases = (CASES / "cases.md").read_text(encoding="utf-8")
     grading = (CASES / "grading.md").read_text(encoding="utf-8")

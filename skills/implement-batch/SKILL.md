@@ -9,7 +9,9 @@ Main session only. Accept a plan path and optional positive batch number. Preser
 
 ## 1. Establish scope
 
-Use the named plan or the active plan in the latest checkpoint. Otherwise resolve the project as for $save and list Markdown plans by recency under the Codex plans directory. Exclude decision logs. Ask when the plan is missing or ambiguous. If inferring the next unfinished batch, confirm it unless the user already authorized the sequence. Verify prior batches on disk, mandatory $critical-review and required approvals before implementation.
+$save is required. Check for its SKILL.md and session.py before starting. If missing, pause and report the incomplete installation. Explain how to upgrade the workflows group or restore both files for a manual installation, then restart Codex.
+
+Use the named readable plan or the active plan in the latest checkpoint. Otherwise follow $save's `paths` step to identify the project and list Markdown plans by recency under its Codex plans directory. Exclude decision logs. If discovery fails or the plan is ambiguous, explain why and ask for a readable plan. If inferring the next unfinished batch, confirm it unless the user already authorized the sequence. Verify prior batches on disk, mandatory $critical-review and required approvals before implementation.
 
 Do not advance on a required plan review with unresolved blockers or incomplete coverage. Identify the outstanding decision or missing evidence and resume once resolved.
 
@@ -48,4 +50,4 @@ A required review with unresolved blockers or incomplete coverage leaves the bat
 
 ## 4. Hand off
 
-Report batch number, complete or blocked status, file changes, test counts, measured coverage if available, decisions, unresolved risks and the next batch or blocker. Invoke $save from the main session. Advance only if authorized.
+Report batch number, complete or blocked status, file changes, test counts, measured coverage if available, decisions, unresolved risks and the next batch or blocker. Invoke $save from the main session. Verify both histories before confirming a save. If the helper fails or lacks permission, identify the failure and provide the unsaved checkpoint in chat. Keep it out of the repository. Advance only if authorized.

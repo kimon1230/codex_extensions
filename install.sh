@@ -14,14 +14,16 @@ Usage: ./install.sh [--dry-run] [--repair-link OLD_CHECKOUT]
        ./install.sh [--dry-run] --interactive
 
 With no arguments, link global instructions on Linux or macOS.
+To keep a personal AGENTS.md, preview a managed copy with Python 3.11+.
+  python3 -I security/instructions.py install --dry-run
   --repair-link OLD_CHECKOUT  Repair a dangling link from this absolute path.
   --dry-run                   Preview changes without writing files.
   -h, --help                  Show this help.
 
 Linux extras are separate from the instructions link. Choose one or more.
   --security       Set personal-dev permissions and disable sandbox network access.
-  --sessions       Add session hooks and the save skill. Requires security.
-  --workflows      Add four workflow skills. Works without --security.
+  --sessions       Add automatic session hooks and save. Requires security.
+  --workflows      Add four workflows and required save. Works without --security.
   --python-hooks   Add Python formatting and test hooks. Requires security.
   --upgrade        Update all installed extras.
   --interactive    Choose extras and confirm before installing.
@@ -61,8 +63,8 @@ choose_extras() {
         'Only sessions and Python hooks require security.' \
         'To add security to standalone workflows, select both together.'
     if confirm 'Install security, Git rules and the command guard?'; then extras+=(--security); fi
-    if confirm 'Install session hooks and the save skill?'; then extras+=(--sessions); fi
-    if confirm 'Install the four workflow skills?'; then extras+=(--workflows); fi
+    if confirm 'Install automatic session hooks and the save skill?'; then extras+=(--sessions); fi
+    if confirm 'Install four workflows and the required save skill?'; then extras+=(--workflows); fi
     if confirm 'Install Python formatting and test hooks?'; then extras+=(--python-hooks); fi
     (( ${#extras[@]} )) || cancel_install
     printf 'Selected Linux extras %s\n' "${extras[*]}"
@@ -184,6 +186,13 @@ if [[ -e "$target" || -L "$target" ]]; then
     printf 'Refusing to replace %s. Back it up and reconcile instructions first.\n' "$target" >&2
     if [[ -L "$target" && ! -e "$target" ]]; then
         printf 'If this checkout moved, preview ./install.sh --dry-run --repair-link OLD_CHECKOUT.\n' >&2
+    elif [[ ! -L "$target" && -f "$target" ]]; then
+        printf 'For personal UTF-8 instructions, preview a managed section with Python 3.11+ from the checkout.\n  python3 -I security/instructions.py install --dry-run\n' >&2
+        if [[ $(uname -s) == Linux ]]; then
+            printf 'To install just the skills, preview ./install.sh --dry-run --workflows.\n' >&2
+        else
+            printf 'For skills alone, see the macOS instructions in README.md.\n' >&2
+        fi
     fi
     exit 1
 fi

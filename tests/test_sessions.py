@@ -1,16 +1,20 @@
 """Exercise the installed session workflow using disposable homes and local repos."""
 
 import concurrent.futures
+import errno
 import hashlib
+import io
 import json
 import os
+import stat
 import subprocess
 import sys
 import tempfile
 import tomllib
 import unittest
-from pathlib import Path
-from unittest.mock import patch
+from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
+from unittest.mock import Mock, call, patch
 
 from skills.save import session
 
@@ -83,6 +87,141 @@ class Sessions(unittest.TestCase):
     def end(self):
         self.call("hook", {"hook_event_name": "SessionEnd", "cwd": str(self.cwd)})
 
+    def test_explicit_paths_and_utf8_save(self) -> None:
+        helper = [sys.executable, "-I", "-X", "utf8", HELPER]
+        self.home = self.base / "München" / ".codex"
+        self.env["CODEX_HOME"] = str(self.home)
+        store = self.home / "status" / "project"
+        task = "café — 紙"
+        payload = json.dumps(dict(SAVE, task=task), ensure_ascii=False)
+        for mode in ("paths", "save"):
+            result = subprocess.run(
+                [*helper, mode],
+                cwd=self.cwd,
+                env=self.env,
+                input=(payload + "\r\n").encode("utf-8"),
+                capture_output=True,
+                check=True,
+            )
+            paths = [Path(p) for p in result.stdout.decode("utf-8").splitlines()]
+            if mode == "paths":
+                self.assertEqual(paths, [store])
+                self.assertFalse(store.exists())
+            else:
+                self.assertEqual(
+                    paths, [store / self.progress.name, store / self.history.name]
+                )
+                for path in paths:
+                    self.assertIn(task, path.read_text(encoding="utf-8"))
+
+    def test_hooks_require_linux(self) -> None:
+        for platform in ("darwin", "win32"):
+            with (
+                patch.object(sys, "platform", platform),
+                patch.object(sys, "argv", [str(HELPER), "hook"]),
+                patch.object(os, "umask"),
+                self.assertRaisesRegex(ValueError, "require Linux"),
+            ):
+                session.main()
+
+    def test_windows_status_names(self) -> None:
+        base = PureWindowsPath(r"C:\Users\me\.codex\status")
+        self.assertTrue(session.windows_path(base / "my-project"))
+        for name in (
+            "NUL",
+            "con.txt",
+            "LPT1",
+            "project.",
+            "project ",
+            "file:stream",
+            "..",
+        ):
+            self.assertFalse(session.windows_path(base / name), name)
+        for path in (r"\\server\share\home", r"\\?\C:\device", r"C:relative"):
+            self.assertFalse(session.windows_path(PureWindowsPath(path)), path)
+
+    def test_windows_git_uses_trusted_path_and_handles_local_origin(self) -> None:
+        self.assertEqual(str(session.WINDOWS_GIT), r"C:\Program Files\Git\cmd\git.exe")
+        (self.cwd / "git.exe").touch()
+        trusted = self.base / "Git" / "cmd" / "git.exe"
+        trusted.parent.mkdir(parents=True)
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(session, "WINDOWS_GIT", trusted),
+            patch.object(session, "windows_path", return_value=True),
+            patch.object(subprocess, "run") as spawn,
+        ):
+            with self.assertRaisesRegex(ValueError, "Git for Windows"):
+                session.identity(self.cwd)
+            spawn.assert_not_called()
+            trusted.touch()
+            spawn.side_effect = [
+                SimpleNamespace(stdout=os.fsencode(self.cwd) + b"\r\n"),
+                SimpleNamespace(stdout=b"D:\\projects\\sample.git\r\n"),
+            ]
+            self.assertEqual(session.identity(self.cwd), (self.cwd, "sample", True))
+            for invocation in spawn.call_args_list:
+                self.assertEqual(invocation.args[0][0], str(trusted))
+                self.assertIn("core.fsmonitor=false", invocation.args[0])
+
+    def test_windows_reparse_point_in_home_blocks_writes(self) -> None:
+        original = Path.lstat
+
+        def redirected(path: Path) -> os.stat_result | SimpleNamespace:
+            if path == self.home:
+                return SimpleNamespace(
+                    st_mode=stat.S_IFDIR,
+                    st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT,
+                )
+            return original(path)
+
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.object(session, "HOME", self.home),
+            patch.object(session, "windows_path", return_value=True),
+            patch.object(
+                session, "identity", return_value=(self.cwd, "project", False)
+            ),
+            patch.object(Path, "lstat", redirected),
+            self.assertRaisesRegex(ValueError, "reparse point"),
+        ):
+            session.run("save", SAVE.copy(), self.cwd)
+        self.assertFalse(self.store.exists())
+
+    def test_windows_lock_releases_on_error_and_rejects_hardlinks(self) -> None:
+        self.store.mkdir()
+        lock = self.store / ".lock"
+        crt = SimpleNamespace(locking=Mock(), LK_LOCK=1, LK_UNLCK=0)
+        with (
+            patch.object(sys, "platform", "win32"),
+            patch.dict(sys.modules, {"msvcrt": crt}),
+        ):
+            with (
+                self.assertRaisesRegex(ValueError, "injected"),
+                session.locked(self.store),
+            ):
+                fd = crt.locking.call_args.args[0]
+                self.assertTrue(os.path.samestat(lock.stat(), os.fstat(fd)))
+                raise ValueError("injected")
+            self.assertEqual(
+                crt.locking.call_args_list, [call(fd, 1, 1), call(fd, 0, 1)]
+            )
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+            (self.base / "unrelated").hardlink_to(lock)
+            with (
+                self.assertRaisesRegex(ValueError, "status file"),
+                session.locked(self.store),
+            ):
+                self.fail("accepted aliased lock file")
+
+    def test_paths_refuses_aliased_history_before_manual_review(self) -> None:
+        self.call()
+        self.history.unlink()
+        self.history.hardlink_to(self.progress)
+        self.assertEqual(self.call("paths", ok=False), "")
+        self.assertTrue(self.history.samefile(self.progress))
+
     def test_save_resume_compact(self):
         self.assertFalse(self.start("startup", agent_id="worker"))
         self.assertFalse(self.store.exists())
@@ -101,6 +240,67 @@ class Sessions(unittest.TestCase):
         )
         self.end()
         self.assertNotIn("Auto-captured", self.progress.read_text())
+
+    def test_checkpoint_closes_synced_files_before_replacement(self) -> None:
+        descriptor = None
+        replaced = []
+        sync = os.fsync
+        replace = os.replace
+
+        def observe_sync(fd: int) -> None:
+            nonlocal descriptor
+            sync(fd)
+            descriptor = fd
+
+        def observe_replace(source: Path, target: Path) -> None:
+            nonlocal descriptor
+            self.assertIsNotNone(descriptor)
+            with self.assertRaises(OSError) as closed:
+                os.fstat(descriptor)
+            self.assertEqual(closed.exception.errno, errno.EBADF)
+            descriptor = None
+            replace(source, target)
+            replaced.append(target.name)
+
+        with (
+            patch.dict(os.environ, self.env, clear=True),
+            patch.object(session, "HOME", self.home),
+            patch.object(sys, "stdout", io.StringIO()),
+            patch.object(os, "fsync", observe_sync),
+            patch.object(os, "replace", observe_replace),
+        ):
+            session.run("save", SAVE.copy(), self.cwd)
+        self.assertEqual(
+            replaced,
+            [".pending.json", self.progress.name, self.history.name, "ref-cache.json"],
+        )
+        self.assertIn("Why: Keep  both", self.progress.read_text(encoding="utf-8"))
+        self.assertIn(
+            "Phase progress: Journal", self.history.read_text(encoding="utf-8")
+        )
+
+    def test_failed_replace_preserves_destination_and_closes_before_cleanup(
+        self,
+    ) -> None:
+        self.store.mkdir()
+        self.progress.write_bytes(b"prior checkpoint")
+        stream = tempfile.NamedTemporaryFile(dir=self.store, delete=False)
+        self.addCleanup(stream.close)
+        unlink = Path.unlink
+
+        def observe_cleanup(path: Path, missing_ok: bool = False) -> None:
+            self.assertTrue(stream.closed)
+            unlink(path, missing_ok=missing_ok)
+
+        with (
+            patch.object(tempfile, "NamedTemporaryFile", return_value=stream),
+            patch.object(os, "replace", side_effect=PermissionError("injected")),
+            patch.object(Path, "unlink", observe_cleanup),
+            self.assertRaisesRegex(PermissionError, "injected"),
+        ):
+            session.write(self.progress, "replacement")
+        self.assertEqual(self.progress.read_bytes(), b"prior checkpoint")
+        self.assertEqual(list(self.store.iterdir()), [self.progress])
 
     def test_parallel_and_replay(self):
         with concurrent.futures.ThreadPoolExecutor(4) as pool:

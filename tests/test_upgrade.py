@@ -29,6 +29,7 @@ class Installation:
         self.codex = self.home / "custom codex"
         self.config = self.codex / "config.toml"
         self.workflows = self.codex / "codex-extensions/workflows.json"
+        self.sessions = self.codex / "codex-extensions/sessions.json"
         self.skills = self.home / ".agents/skills"
         self.hook = self.codex / "python-hooks/python_hooks.py"
         for pattern in (
@@ -117,6 +118,14 @@ class Installation:
         assert len(files) == 10
         return files
 
+    def save_files(self) -> dict[Path, bytes]:
+        return {
+            self.skills
+            / "save"
+            / name: (self.checkout / "skills/save" / name).read_bytes()
+            for name in ("SKILL.md", "session.py")
+        }
+
     def backup_folder(self, report: str) -> Path:
         (folder,) = (
             Path(line.removeprefix("Backup: "))
@@ -138,6 +147,7 @@ def site() -> Iterator[Installation]:
 @pytest.mark.parametrize(
     "revision",
     [
+        "fe6c3d62d2707f45a47c1574ba7feb78ccbd659e04e88bac6b1773a018200d09",
         "187ad1182bb231a21aef874947e3c530d5aa4849bb22400d2bff529ad08aeaad",
         "7db632c293822215f783cfd2765dffc6486fae4cabb80ff213f600bf381059ed",
     ],
@@ -167,7 +177,7 @@ def test_legacy_catalog_against_local_history(revision: str) -> None:
             )
         ),
     ]
-    if revision.startswith("7db632c"):
+    if not revision.startswith("187ad11"):
         sources.extend(
             [
                 "skills/code-review/languages.md",
@@ -175,6 +185,10 @@ def test_legacy_catalog_against_local_history(revision: str) -> None:
                 "skills/security-audit/infrastructure.md",
             ]
         )
+    if revision.startswith("fe6c3d6"):
+        sources = [
+            s for s in sources if not s.startswith(("security/", "skills/save/"))
+        ]
     expected = {}
     for source in sources:
         data = subprocess.check_output(
@@ -187,9 +201,17 @@ def test_legacy_catalog_against_local_history(revision: str) -> None:
     )
 
 
-def add_trust(config: Path) -> dict[str, dict[str, str]]:
+def add_trust(
+    config: Path,
+    events: tuple[str, ...] = (
+        "pre_tool_use",
+        "session_start",
+        "session_end",
+        "post_tool_use",
+        "stop",
+    ),
+) -> dict[str, dict[str, str]]:
     """Simulate Codex approving all hooks in the security section."""
-    events = ("pre_tool_use", "session_start", "session_end", "post_tool_use", "stop")
     trust = {f"{config}:{event}:0:0": {"trusted_hash": event} for event in events}
     tables = "\n[hooks.state]\n" + "".join(
         f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{record["trusted_hash"]}"\n'
@@ -273,7 +295,8 @@ def test_upgrade_only_installed_packages(site: Installation) -> None:
         site.checkout / "skills/review-output-contract.md"
     ).read_bytes()
     assert not site.hook.parent.exists()
-    assert not (site.skills / "save").exists()
+    for path, data in site.save_files().items():
+        assert path.read_bytes() == data
     assert set(tomllib.loads(site.config.read_text())["hooks"]) == {"PreToolUse"}
     site.run("--security", remove=True, ok=False)
 
@@ -306,7 +329,7 @@ def test_standalone_workflow_lifecycle(site: Installation, personal: bool) -> No
         files = site.workflow_files()
         assert {
             p: p.read_bytes() for p in site.skills.rglob("*") if p.is_file()
-        } == files
+        } == files | site.save_files()
         assert json.loads(site.workflows.read_bytes()) == {
             "version": 1,
             "config": str(site.config),
@@ -315,17 +338,29 @@ def test_standalone_workflow_lifecycle(site: Installation, personal: bool) -> No
                 str(p): hashlib.sha256(data).hexdigest() for p, data in files.items()
             },
         }
+        save = json.loads(site.sessions.read_bytes())
+        assert save["section"] == hashlib.sha256(b"").hexdigest()
+        assert save["files"] == {
+            str(p): hashlib.sha256(data).hexdigest()
+            for p, data in site.save_files().items()
+        }
 
-    def check_backup(report: str, record: bytes, files: dict[Path, bytes]) -> None:
+    def check_backup(report: str, record: bytes, files: dict[Path, bytes]) -> Path:
         backup = site.backup_folder(report)
         assert (backup / "codex/codex-extensions/workflows.json").read_bytes() == record
         for path, data in files.items():
             copy = backup / "skills" / path.relative_to(site.skills)
             assert copy.read_bytes() == data
+        return backup
 
     original = settings()
     preview = site.run("--dry-run", "--workflows")
-    for path in (*site.workflow_files(), site.workflows):
+    for path in (
+        *site.workflow_files(),
+        *site.save_files(),
+        site.workflows,
+        site.sessions,
+    ):
         assert str(path) in preview
     assert str(site.config) not in preview
     if personal:
@@ -353,11 +388,265 @@ def test_standalone_workflow_lifecycle(site: Installation, personal: bool) -> No
 
     site.run("--workflows", "--dry-run", remove=True)
     record = site.workflows.read_bytes()
-    files = site.workflow_files()
-    check_backup(site.run("--workflows", remove=True), record, files)
+    files = site.workflow_files() | site.save_files()
+    saved = site.sessions.read_bytes()
+    backup = check_backup(site.run("--workflows", remove=True), record, files)
+    assert (backup / "codex/codex-extensions/sessions.json").read_bytes() == saved
     site.run("--workflows", remove=True)
     assert settings() == original
-    assert not site.workflows.exists() and not any(site.skills.iterdir())
+    assert not site.sessions.exists() and not site.workflows.exists()
+    assert not any(site.skills.iterdir())
+
+
+def test_installed_checkpoint_survives_workflow_removal(site: Installation) -> None:
+    site.config.unlink()
+    site.run("--workflows")
+    env = {
+        "HOME": str(site.home),
+        "CODEX_HOME": str(site.codex),
+        "PATH": os.defpath,
+        "GIT_CONFIG_NOSYSTEM": "1",
+    }
+    project = site.home / "project"
+    subprocess.run(["git", "init", "-q", project], check=True, env=env)
+    helper = ["/usr/bin/python3", "-I", site.skills / "save/session.py"]
+    path = subprocess.check_output([*helper, "paths"], cwd=project, env=env, text=True)
+    history = site.codex / "status/project"
+    assert Path(path.strip()) == history
+    checkpoint = {
+        "task": "Manual workflow checkpoint",
+        "entries": [{"type": "observation", "title": "First run", "what": "Verified"}],
+        "next": "None",
+    }
+    subprocess.run(
+        [*helper, "save"],
+        cwd=project,
+        env=env,
+        check=True,
+        text=True,
+        input=json.dumps(checkpoint),
+    )
+    site.run("--workflows", remove=True)
+    for name in ("session-progress.md", "project-status.md"):
+        assert checkpoint["task"] in (history / name).read_text()
+    assert not site.config.exists() and not site.sessions.exists()
+
+
+@pytest.mark.parametrize("first", ["--sessions", "--workflows"])
+def test_shared_save_lifecycle(site: Installation, first: str) -> None:
+    second = "--workflows" if first == "--sessions" else "--sessions"
+    site.run("--security", first)
+    site.run(second, "--dry-run")
+    site.run(second)
+    trust = add_trust(site.config, ("pre_tool_use", "session_start", "session_end"))
+    original = site.config.read_bytes()
+    helper = site.skills / "save/session.py"
+    installed = helper.read_bytes()
+    source = site.checkout / "skills/save/session.py"
+    source.write_bytes(installed + b"\n# New version\n")
+    site.update_checkout()
+    site.run("--workflows")
+    assert site.config.read_bytes() == original
+    assert helper.read_bytes() == installed
+
+    site.run(first, remove=True)
+    assert helper.read_bytes() == installed
+    assert (site.skills / "save/SKILL.md").is_file() and site.sessions.exists()
+    settings = tomllib.loads(site.config.read_text())
+    grants = settings["permissions"]["personal-dev"]["filesystem"]
+    assert grants[str(helper.parent)] == {".": "read"}
+    hooks = settings["hooks"]
+    if first == "--sessions":
+        assert set(hooks) == {"PreToolUse", "state"}
+        assert hooks["state"] == {
+            k: v for k, v in trust.items() if v["trusted_hash"] == "pre_tool_use"
+        }
+        assert site.workflows.exists()
+    else:
+        assert set(hooks) == {"PreToolUse", "state", "SessionStart", "SessionEnd"}
+        assert hooks["state"] == trust
+        assert not site.workflows.exists()
+    snapshot = site.snapshot()
+    site.run(first, remove=True)
+    assert site.snapshot() == snapshot
+    site.run("--upgrade")
+    assert helper.read_bytes() == source.read_bytes()
+    hooks = tomllib.loads(site.config.read_text())["hooks"]
+    assert list(hooks["state"].values()) == [{"trusted_hash": "pre_tool_use"}]
+    site.run(second, remove=True)
+    assert not helper.parent.exists() and not site.sessions.exists()
+    site.run("--security", remove=True)
+    assert site.config.read_bytes() == ORIGINAL
+
+
+@pytest.mark.parametrize("conflict", ["trust", "hook", "hooks.json"])
+def test_manual_save_does_not_authorize_session_hooks(
+    site: Installation, conflict: str
+) -> None:
+    site.run("--security", "--workflows")
+    if conflict == "trust":
+        add_trust(site.config, ("session_start",))
+    elif conflict == "hook":
+        site.config.write_bytes(site.config.read_bytes() + b"\n[[hooks.SessionEnd]]\n")
+    else:
+        (site.codex / "hooks.json").write_bytes(b"{}")
+    assert "Existing" in site.run("--sessions", ok=False)
+
+
+@pytest.mark.parametrize("flags", [("--sessions",), ("--sessions", "--security")])
+@pytest.mark.parametrize("missing", ["workflows", "sessions"])
+def test_session_removal_requires_recorded_grants(
+    site: Installation, flags: tuple[str, ...], missing: str
+) -> None:
+    if missing == "workflows":
+        site.run("--security", "--workflows", "--sessions")
+        add_trust(site.config, ("pre_tool_use", "session_start", "session_end"))
+    else:
+        site.run("--security", "--sessions")
+    original = site.config.read_bytes()
+    grant = manage.managed_section(original, missing)
+    assert grant
+    site.config.write_bytes(original.replace(grant, b""))
+    for preview in (("--dry-run",), ()):
+        assert f"Missing {missing} configuration" in site.run(
+            *flags, *preview, remove=True, ok=False
+        )
+
+
+def test_workflow_removal_rejects_edited_manual_grant(site: Installation) -> None:
+    site.run("--security", "--workflows")
+    original = site.config.read_bytes()
+    grant = manage.managed_section(original, "sessions")
+    assert grant.count(b'"read"') == 1
+    site.config.write_bytes(
+        original.replace(grant, grant.replace(b'"read"', b' "read"'))
+    )
+    assert "Cannot verify sessions" in site.run("--workflows", remove=True, ok=False)
+    site.config.write_bytes(original)
+    site.run("--workflows", remove=True)
+    assert not site.sessions.exists() and not (site.skills / "save").exists()
+
+
+@pytest.mark.parametrize(
+    "event, external", [("SessionStart", False), ("SessionEnd", True)]
+)
+@pytest.mark.parametrize("prefix, separator", [("", "/"), ("", "//./"), ("/", "/")])
+def test_personal_session_hook_protects_helper(
+    site: Installation, event: str, external: bool, prefix: str, separator: str
+) -> None:
+    helper = site.skills / "save/session.py"
+    hooks_file = site.codex / "hooks.json" if external else site.config
+    key = "session_end" if external else "session_start"
+    trust = f'[hooks.state.{json.dumps(f"{hooks_file}:{key}:0:0")}]\ntrusted_hash = "personal"\n'
+
+    def register(script: Path) -> None:
+        argument = f"{prefix}{script.parent}{separator}{script.name}"
+        command = shlex.join(["/usr/bin/python3", "-I", argument, "hook"])
+        if external:
+            handler = {"type": "command", "command": command}
+            hooks_file.write_text(
+                json.dumps({"hooks": {event: [{"hooks": [handler]}]}})
+            )
+            site.config.write_text(trust)
+        else:
+            site.config.write_text(
+                f"[[hooks.{event}]]\n[[hooks.{event}.hooks]]\n"
+                f'type = "command"\ncommand = {json.dumps(command)}\n' + trust
+            )
+
+    register(helper)
+    assert event in site.run("--workflows", ok=False)
+    other = site.home / "personal/session.py"
+    register(other)
+    site.run("--workflows")
+    register(helper)
+    # An unchanged executable needs no new approval.
+    site.update_checkout()
+    site.run("--workflows")
+    source = site.checkout / "skills/save/session.py"
+    source.write_bytes(source.read_bytes() + b"\n# Updated helper\n")
+    assert event in site.run("--upgrade", "--dry-run", ok=False)
+    assert event in site.run("--workflows", ok=False)
+    assert event in site.run("--workflows", remove=True, ok=False)
+
+    register(other)
+    settings = {path: path.read_bytes() for path in {site.config, hooks_file}}
+    site.run("--upgrade")
+    assert helper.read_bytes() == source.read_bytes()
+    site.run("--workflows", remove=True)
+    assert all(path.read_bytes() == data for path, data in settings.items())
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b'{"hooks":',
+        b'{"hooks":{"SessionStart":[{"hooks":{}}]}}',
+        b'{"hooks":{"SessionEnd":[{"hooks":[{"command":"python3 -I $HOME/.agents/skills/save/session.py hook"}]}]}}',
+    ],
+)
+def test_personal_session_hook_refusal_without_config(
+    site: Installation, content: bytes
+) -> None:
+    site.config.unlink()
+    external = site.codex / "hooks.json"
+    external.write_bytes(content)
+    report = site.run("--workflows", ok=False)
+    assert str(external) in report
+    assert content.decode() not in report
+
+
+@pytest.mark.parametrize("managed", [False, True])
+def test_upgrade_workflows_without_save(site: Installation, managed: bool) -> None:
+    if managed:
+        site.run("--security", "--workflows")
+    else:
+        site.run("--workflows")
+    # The previous ten-file group had the same receipt and no save dependency.
+    for file in site.save_files():
+        file.unlink()
+    (site.skills / "save").rmdir()
+    site.sessions.unlink()
+    if managed:
+        config = site.config.read_bytes()
+        site.config.write_bytes(
+            config.replace(manage.managed_section(config, "sessions"), b"")
+        )
+    site.run("--upgrade", "--dry-run")
+    site.run("--upgrade")
+    assert site.sessions.exists()
+    for path, data in site.save_files().items():
+        assert path.read_bytes() == data
+    assert b"SessionStart" not in site.config.read_bytes()
+    site.run("--workflows", remove=True)
+    assert not site.sessions.exists()
+
+
+@pytest.mark.parametrize(
+    "damage", ["unowned", "edited", "missing receipt", "missing grant"]
+)
+def test_refuse_unverified_save(site: Installation, damage: str) -> None:
+    helper = site.skills / "save/session.py"
+    if damage == "unowned":
+        helper.parent.mkdir(parents=True)
+        for directory in (site.skills.parent, site.skills, helper.parent):
+            directory.chmod(0o700)
+        helper.write_bytes(b"my helper")
+        assert "Existing destination" in site.run("--workflows", ok=False)
+        return
+    site.run("--security", "--workflows")
+    if damage == "edited":
+        helper.write_bytes(b"my edits")
+    elif damage == "missing receipt":
+        site.sessions.unlink()
+    else:
+        config = site.config.read_bytes()
+        site.config.write_bytes(
+            config.replace(manage.managed_section(config, "sessions"), b"")
+        )
+    site.run("--upgrade", ok=False)
+    site.run("--sessions", ok=False)
+    site.run("--workflows", remove=True, ok=False)
 
 
 def test_workflows_require_safe_home_and_valid_settings(site: Installation) -> None:
@@ -442,7 +731,7 @@ def test_standalone_workflow_conversion(site: Installation) -> None:
     filesystem = tomllib.loads(config.decode())["permissions"]["personal-dev"][
         "filesystem"
     ]
-    for directory in {p.parent for p in site.workflow_files()}:
+    for directory in {p.parent for p in site.workflow_files() | site.save_files()}:
         assert filesystem[str(directory)] == {".": "read"}
     site.update_checkout()
     site.run("--workflows")
@@ -707,7 +996,7 @@ def test_migrate_legacy_then_retire_reference(site: Installation) -> None:
     # Model a previous seven-file package. Only fixed, shipped hashes count.
     legacy = site.checkout / "security/legacy.json"
     version = json.loads(legacy.read_text())["187ad11"]
-    for path in site.skills.glob("*/*.md"):
+    for path in site.workflow_files():
         if path.name not in ("SKILL.md", "contract.md"):
             path.unlink()
             continue
@@ -733,7 +1022,7 @@ def test_migrate_legacy_then_retire_reference(site: Installation) -> None:
         == (site.checkout / "skills/code-review/languages.md").read_bytes()
     )
     assert record.exists()
-    assert len(list(site.skills.glob("*/*.md"))) == 10
+    assert len(list(site.skills.glob("*/*.md"))) == 11
 
     # A future installer drops a reference. It may retire only the unchanged copy.
     package = site.checkout / "security/extensions.py"
@@ -796,8 +1085,8 @@ def test_rollback_standalone_workflow_install(site: Installation) -> None:
     site.config.unlink()
     checks = """
 def checked(path, expected, new):
-    if path.name == "workflows.json":
-        assert len(list(transaction.SKILLS.glob("*/*.md"))) == 10
+    if path.name == "sessions.json":
+        assert len(list(transaction.SKILLS.glob("*/*.md"))) == 11
         raise OSError("fixture failure")
     write(path, expected, new)
 """

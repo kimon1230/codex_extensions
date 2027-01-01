@@ -27,5 +27,16 @@
     "skills/save/SKILL.md": "f1664fb7fde0b5640d51fb627cbede2890af3d1fb2fe165305ad99745df43d14",
     "skills/save/session.py": "1348539fea3c5949437521a3865c321196349170d32f03387cf5e51db264bb16",
     "skills/security-audit/SKILL.md": "0d3288243c329727ad30f27792f1d519cac98ffa0e931024a5667971fa80f59f"
+  },
+  "fe6c3d6": {
+    "global/AGENTS.md": "d501548bc9b45e17aabb70bec91456317bec1871b98192d771e8e0a9f93d29e6",
+    "skills/code-review/SKILL.md": "50a3ea350af6867cecfe1889bc73737a629ae8989d5089a1dd6b945baec364c5",
+    "skills/code-review/languages.md": "09cb944fda935e610786a161862583accde9780170575911924874b45d3f6849",
+    "skills/critical-review/SKILL.md": "c152c2b471a1cafa1040ec7caeabe942fa7524d0e5b8722bc585b49ab64e16b5",
+    "skills/implement-batch/SKILL.md": "fa1ea579228929bbb49c87bf98d632b66e0e20398111923fbadbd618144da12a",
+    "skills/review-output-contract.md": "76f305f44a6809ef3fb65feaba23bbf5468269ab6b138cbd609f38824f7766a7",
+    "skills/security-audit/SKILL.md": "6d8d19226f766485d7847dab5657d9dd5ba979b7d0d26c33e9235fab0ebd2935",
+    "skills/security-audit/infrastructure.md": "406731cf1f87298dfb579cd7a1af459563aacae312959e61c0b92a54d4fa8f3f",
+    "skills/security-audit/web.md": "6e92e944ff84dd0b86504ef91999826e3a3aa96aa3f25cea6ba57dce14aa2556"
   }
 }

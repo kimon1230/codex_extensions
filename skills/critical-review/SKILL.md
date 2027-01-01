@@ -5,7 +5,11 @@ description: Review a plan or design before implementation, including assumption
 
 # Critical review
 
-Main session only. Read the adjacent contract.md and apply its complete review process. In the source checkout use ../review-output-contract.md. Use the named plan or the plan just created. Otherwise resolve the project as for $save, list Markdown plans in the corresponding Codex plans directory, exclude decision logs and confirm the inferred target.
+Main session only. Read the adjacent contract.md and apply its complete review process. In the source checkout use ../review-output-contract.md.
+
+$save is required. Check for its SKILL.md and session.py before starting. If missing, pause and report the incomplete installation. Explain how to upgrade the workflows group or restore both files for a manual installation, then restart Codex.
+
+Use the named readable plan or the plan just created. Otherwise follow $save's `paths` step to identify the project, list Markdown plans in the corresponding Codex plans directory, exclude decision logs and confirm the inferred target. If discovery fails, explain why and ask for a readable plan. If a checkpoint cannot be written, give the unsaved summary in chat. Keep it out of the repository.
 
 If the plan is unavailable, mark coverage incomplete, identify the missing input and retain unresolved findings by ID and severity. Apply the verdict rule below and pause until the plan is available.
 

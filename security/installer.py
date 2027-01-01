@@ -7,6 +7,7 @@ import os
 import sys
 import tomllib
 from pathlib import Path
+from typing import Literal
 
 import extensions
 import manage
@@ -23,7 +24,8 @@ from manage import (
 )
 from transaction import SKILLS, STATE, Change, apply, read
 
-COMPONENTS = ("security", "sessions", "workflows", "python-hooks")
+COMPONENTS = ("security", "workflows", "sessions", "python-hooks")
+SaveAction = Literal["manual", "automatic", "disable", "verify", "remove"]
 WORKFLOW_CONVERSION = "./install.sh --dry-run --security --workflows"
 WORKFLOW_RECOVERY = (
     "Check the original Codex home (CODEX_HOME). "
@@ -32,6 +34,7 @@ WORKFLOW_RECOVERY = (
 EVENTS = {
     "security": {"PreToolUse": "pre_tool_use"},
     "sessions": {"SessionStart": "session_start", "SessionEnd": "session_end"},
+    "save": {},
     "workflows": {},
     "python-hooks": {"PostToolUse": "post_tool_use", "Stop": "stop"},
 }
@@ -123,7 +126,7 @@ def verify(
 def check_new(kind: str, folders: set[Path], config: bytes) -> None:
     settings = tomllib.loads(config.decode())
     hooks = HOME / "hooks.json"
-    if kind != "workflows" and (hooks.exists() or hooks.is_symlink()):
+    if kind not in ("workflows", "save") and (hooks.exists() or hooks.is_symlink()):
         raise SystemExit("Existing hooks.json. Review manually.")
     if kind == "security":
         if settings.keys() & {
@@ -162,17 +165,16 @@ def component(
     installed: set[str],
     remove: bool,
     plan: dict[Path, Change],
+    save_action: SaveAction | None = None,
 ) -> bytes:
     current = manage.managed_section(config, kind)
     record_path = STATE / f"{kind}.json"
     record = read(record_path)
-    if (
-        not current
-        and record is not None
-        and (kind != "workflows" or "security" in installed)
-    ):
+    manual = save_action in ("manual", "disable")
+    standalone = kind in ("sessions", "workflows") and "security" not in installed
+    if not current and record is not None and not standalone:
         raise SystemExit(f"Missing {kind} configuration. Review manually.")
-    if remove and not current and kind != "workflows":
+    if remove and not current and record is None and kind != "workflows":
         return config
     sources, desired = package(kind)
     folders = {p.parent for p in sources}
@@ -183,16 +185,29 @@ def component(
         raise SystemExit("Refusing redirected plans or status directory.")
     wanted = {p: src.read_bytes() for p, src in sources.items()}
     previous = {p: data for p in sources if (data := read(p)) is not None}
+    if (
+        kind == "sessions"
+        and current
+        and "sessions" not in installed
+        and record is None
+    ):
+        raise SystemExit("Missing save installation record. Review manually.")
     if kind == "workflows":
         if not current and record is None:
             if previous:
                 raise SystemExit(f"Unverified workflow files. {WORKFLOW_RECOVERY}")
             if remove:
                 return config
-        # A standalone receipt binds the same fixed files to an empty section.
-        # Security is processed first, including on explicit conversion.
-        if not current and not manage.managed_section(config, "security"):
-            desired = b""
+    # Standalone records bind the same fixed files to an empty section.
+    # Security is processed first, including on explicit conversion.
+    if manual:
+        desired = sessions.section(automatic=False)
+    if (
+        not current
+        and (kind == "workflows" or manual)
+        and not manage.managed_section(config, "security")
+    ):
+        desired = b""
     old, trust = (
         manage.split_trust(current, installed)
         if kind == "security" and current
@@ -205,17 +220,51 @@ def component(
                 if path not in sources and (data := read(path)) is not None:
                     sources[path] = SOURCE.parent / "skills" / relative
                     previous[path] = data
-        verify(kind, sources, previous, wanted, old, desired, record)
+        verify_section = sessions.section() if save_action == "disable" else desired
+        verify(kind, sources, previous, wanted, old, verify_section, record)
+        if save_action == "verify":
+            # A workflow-only operation must verify and retain an active hook.
+            for path, data in previous.items():
+                plan[path] = Change(data, data)
+            plan[record_path] = Change(record, record)
+            return config
+        if save_action == "disable":
+            wanted = previous
+        if save_action == "automatic" and "sessions" not in installed:
+            check_new("sessions", set(), config)
         # A second handler for the same event could change the index of a
         # trust record. Never remove another command's approval by position.
         hooks = tomllib.loads(config.decode()).get("hooks", {})
         own = tomllib.loads(old.decode()).get("hooks", {})
-        if any(hooks.get(event) != own.get(event) for event in EVENTS[kind]):
+        if kind in installed and any(
+            hooks.get(event) != own.get(event) for event in EVENTS[kind]
+        ):
             raise SystemExit(f"Conflicting {kind} hook registrations. Review manually.")
     else:
-        check_new(kind, folders, config)
+        check_new("save" if manual else kind, folders, config)
         if previous:
             raise SystemExit(f"Existing file: {next(iter(previous))}. Review manually.")
+
+    code_changed = any(
+        path.suffix == ".py" and previous.get(path) != data
+        for path, data in wanted.items()
+    )
+    if kind == "sessions" and (remove or code_changed):
+        # Managed events have their own conflict and revocation checks. Personal
+        # registrations must never silently pick up a different executable.
+        if "sessions" not in installed:
+            sessions.check_personal_hooks(tomllib.loads(config.decode()), CONFIG)
+        hooks_file = HOME / "hooks.json"
+        external = read(hooks_file)
+        if external is not None:
+            try:
+                settings = json.loads(external)
+            except ValueError:
+                raise SystemExit(
+                    f"Cannot parse {hooks_file}. Review manually."
+                ) from None
+            sessions.check_personal_hooks(settings, hooks_file)
+        plan[hooks_file] = Change(external, external)
 
     replacement = desired
     if trust:
@@ -233,11 +282,7 @@ def component(
     elif not remove:
         config = (HEADER if kind == "security" else b"") + config + replacement
 
-    if current and EVENTS[kind]:
-        code_changed = any(
-            path.suffix == ".py" and previous.get(path) != data
-            for path, data in wanted.items()
-        )
+    if current and kind in installed and EVENTS[kind]:
         if (
             remove
             or code_changed
@@ -259,6 +304,17 @@ def select_components(
     """Select installed extras without mistaking a lost grant for standalone use."""
     upgrade = options == {"--upgrade"}
     installed = {k for k in COMPONENTS if manage.managed_section(config, k)}
+    check_save = upgrade or bool(options & {"--security", "--workflows", "--sessions"})
+    if check_save and "security" in installed:
+        # Verify both grants before deciding which consumer still needs save.
+        for kind in ("workflows", "sessions"):
+            if kind not in installed and read(STATE / f"{kind}.json") is not None:
+                raise SystemExit(f"Missing {kind} configuration. Review manually.")
+    if manage.managed_section(config, "sessions") == sessions.section(automatic=False):
+        # The read grant for manual checkpoints does not authorize lifecycle events.
+        installed.remove("sessions")
+        if "workflows" not in installed:
+            raise SystemExit("Missing workflows configuration. Review manually.")
     requires_security = {"sessions", "python-hooks"}
     if "workflows" in installed:
         requires_security.add("workflows")
@@ -266,13 +322,15 @@ def select_components(
             raise SystemExit(
                 "Missing security configuration for workflows. Review manually."
             )
-    elif upgrade or "--security" in options or "--workflows" in options:
-        # Selection is provisional. component() must verify the full receipt.
+    elif check_save and "security" not in installed:
+        # Standalone selection is provisional until component verifies the receipt.
         if read(STATE / "workflows.json") is not None:
             installed.add("workflows")
     selected = installed if upgrade else {s.removeprefix("--") for s in options}
     if upgrade:
         for kind in set(COMPONENTS) - installed:
+            if kind == "sessions" and "workflows" in installed:
+                continue  # Checked with the workflow dependency below.
             if read(STATE / f"{kind}.json") is not None:
                 raise SystemExit(f"Missing {kind} configuration. Review manually.")
     elif "security" not in installed and "workflows" in selected:
@@ -298,6 +356,25 @@ def select_components(
     return installed, selected
 
 
+def save_operation(
+    installed: set[str], selected: set[str], remove: bool
+) -> SaveAction | None:
+    """One owner for the save files, even when both consumers need them."""
+    if "sessions" in selected:
+        if not remove:
+            return "automatic"
+        if "sessions" in installed:
+            return "disable" if "workflows" in installed - selected else "remove"
+    if "workflows" in selected:
+        if "sessions" in installed:
+            return "verify" if not remove or "workflows" in installed else None
+        if not remove:
+            return "manual"
+        if "workflows" in installed:
+            return "remove"
+    return None
+
+
 def run(action: str, flags: list[str]) -> None:
     remove = action == "remove"
     preview = "--dry-run" in flags
@@ -320,7 +397,14 @@ def run(action: str, flags: list[str]) -> None:
         raise SystemExit(f"Create {CONFIG} first. See README.md under Linux extras.")
     plan: dict[Path, Change] = {}
     for kind in COMPONENTS:
-        if kind in selected:
+        if kind == "sessions":
+            operation = save_operation(installed, selected, remove)
+            if operation:
+                print("Checking save" if operation == "manual" else "Checking sessions")
+                after = component(
+                    kind, after, installed, operation == "remove", plan, operation
+                )
+        elif kind in selected:
             print(f"Checking {kind}")
             after = component(kind, after, installed, remove, plan)
     tomllib.loads(after.decode())

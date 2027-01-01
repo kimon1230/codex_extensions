@@ -106,13 +106,14 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | Test | What it exercises |
 | --- | --- |
 | [test_security.py](tests/test_security.py) | Guard decisions, permission configuration, and Git rules |
+| [test_instructions.py](tests/test_instructions.py) | Personal file previews, byte preservation, markers, privacy, concurrency and interrupted replacement |
 | [test_sessions.py](tests/test_sessions.py) | Project identity, Git summaries, legacy observation IDs, installed hooks, checkpoints and recovery |
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
 | [test_python_hooks.py](tests/test_python_hooks.py) | Isolated POSIX handler, nested worktrees, skipped events, linked files, tool output and timeout cleanup |
 | [test_pre_commit.py](tests/test_pre_commit.py) | Staged scans, alternate indexes, error handling, and private output. Real scanner cases skip if Gitleaks is unavailable |
 | [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
-| [test_upgrade.py](tests/test_upgrade.py) | Linux previews, upgrades, legacy migration, retired files, backups, rollback, and hook trust |
+| [test_upgrade.py](tests/test_upgrade.py) | Linux previews, upgrades, legacy migration, shared save ownership, installed checkpoints, retired files, backups, rollback, and hook trust |
 | [test_install.sh](tests/test_install.sh) | Global instructions link, relocation, selection, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery and, on Linux, standalone workflow discovery |
 | [test_install.ps1](tests/test_install.ps1) | Windows component selection, migration, conflicts, backups, rollback, custom homes, and both removal commands |
 
@@ -152,6 +153,8 @@ powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\test_insta
 ```
 
 With PowerShell 7 on Linux, run `pwsh -NoProfile -File ./tests/test_install.ps1`. That exercises the script logic. Check Windows path handling and client discovery on Windows itself.
+
+On native Windows and macOS use private disposable homes and a trusted test repository. Check [personal instructions](README.md#keep-personal-instructions) before installation, after a refresh with an outside edit and after removal. Verify the file and backup bytes, access controls and client discovery. Test the installed [save commands](skills/save/SKILL.md) with non-ASCII text and confirm both histories. On Windows check that a locked destination prevents replacement without losing the original and retry after closing it.
 
 ### Sandbox check
 
@@ -211,6 +214,8 @@ SessionStart  → recent history → additionalContext
 
 The [save skill](skills/save/SKILL.md) defines the checkpoint input. The main session reviews pending IDs in order and supplies the original rationale for decisions. SessionStart returns up to 4,096 characters. On resume, reconcile the [full history](README.md#status-files) with the worktree.
 
+Explicit `paths` and `save` share a project lock. POSIX uses `flock` on the directory. Windows uses `msvcrt` on a persistent `.lock` file in the project status directory. Close each flushed temporary file before replacing the destination or cleaning up after failure. Keep `hook` Linux-only.
+
 `snapshot()` uses [Git's porcelain v1 status](https://git-scm.com/docs/git-status#_porcelain_format_version_1) with NUL delimiters and rename detection disabled. Keep all rows in the observation ID, including repeated metadata when a staged deletion and untracked replacement share a path. Count that path once by name. Tests take precedence over documentation, configuration, source and other files. For example, `tests/fixture.json` counts as a test. Unmerged rows contribute only to the conflict count and their category.
 
 Keep the writer and `GIT_SUMMARY` pattern in sync. The save helper accepts both legacy and current observations in order and refuses unexpected text. A default dirty save also records the summary in `session-progress.md` so the next session can restore it without querying Git status. Only the newest group supplies a summary. A later clean save or explicit `git` override supersedes older counts. The override stays in `project-status.md`.
@@ -218,6 +223,8 @@ Keep the writer and `GIT_SUMMARY` pattern in sync. The save helper accepts both 
 The helper derives a project name from the origin, Git root, or working directory. It checks the root identity in `ref-cache.json` to detect collisions. An exclusive lock serializes updates. The `.pending.json` journal lets the next invocation complete an interrupted publication of both histories and the cache. Keep recovery and ownership checks together when changing the file format.
 
 ### Install mechanism
+
+[instructions.py](security/instructions.py) is a separate, explicit operation on a personal file. It prepends a versioned block after any UTF-8 BOM. Its digest covers the body, end marker and separators. This detects edits. It cannot authenticate a source. Use a trusted checkout and private home. Preview writes nothing. Real changes serialize cooperating writers, verify a private backup and recheck the original just before atomic replacement. See [personal file recovery](README.md#keep-personal-instructions).
 
 [install.ps1](install.ps1) targets Windows PowerShell 5.1 and PowerShell 7. It checks the selected groups before writing. The instructions record lives under `$CODEX_HOME\codex_extensions` and the shared workflow record under `%USERPROFILE%\.agents\codex_extensions`. Each managed copy includes an ownership comment. Use a private Codex home because backups inherit the destination's permissions.
 
@@ -227,6 +234,8 @@ The helper derives a project name from the origin, Git root, or working director
 
 Standalone workflows use the digest of an empty section in the same record format. The installer verifies the record against the original configuration path and the files at known destinations before updating or removing them. A missing record without a marked section gives no proof of ownership. Selecting `--security --workflows` together adds the read grants and updates the record in one transaction. See [recovery](README.md#backups-and-recovery) for interrupted installations.
 
+Linux `workflows.json` still owns ten files. Only `sessions.json` owns the two save files. Its section is empty for standalone use, a read grant under managed security, or a grant plus both events with `--sessions`. A workflow refresh verifies an active hook without changing its code. Removing sessions with workflows installed restores the grant alone and clears session trust. Windows owns all twelve files in the workflow record. Keep the Python ownership comment valid Python.
+
 | Module | Responsibilities |
 | --- | --- |
 | [installer.py](security/installer.py) | Lock the Codex home, check dependencies and ownership, prepare all file changes and validate the resulting TOML |
@@ -235,7 +244,7 @@ Standalone workflows use the digest of an empty section in the same record forma
 | [sessions.py](security/sessions.py) | Render session hooks and remove affected trust records |
 | [extensions.py](security/extensions.py) | List workflow and Python hook sources and generate their configuration |
 
-Records store SHA-256 hashes of installed files. Linux also records the managed configuration separately from Codex's trust tables. Derive destinations from the installer, never from record contents. For installations predating the records, [legacy.json](security/legacy.json) lists the SHA-256 hashes of source bytes with LF line endings at `187ad11` and `7db632c`. Windows verifies the installer comment separately and accounts for CRLF checkouts. Keep historical values fixed when changing the current package.
+Records store SHA-256 hashes of installed files. Linux also records the managed configuration separately from Codex's trust tables. Derive destinations from the installer, never from record contents. [legacy.json](security/legacy.json) lists historical LF source hashes at `187ad11` and `7db632c` and the pre-bundle Windows sources at `fe6c3d6`. Windows verifies the installer comment separately and accounts for CRLF checkouts. Legacy Windows groups never owned save files. Keep historical values fixed when changing the current package.
 
 Run `.venv/bin/python -m pytest -q -rs tests/test_upgrade.py` to check the migration catalog against local Git history. Each historical check skips when its revision is unavailable. The disposable upgrade tests also exercise version changes without requiring those commits.
 

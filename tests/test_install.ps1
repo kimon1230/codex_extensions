@@ -10,13 +10,14 @@ $marker = "`n<!-- Installed by codex_extensions/install.ps1 -->`n"
 
 function Assert-InstalledText([string] $Content, [string] $Source) {
     $expected = [IO.File]::ReadAllText((Join-Path $repo $Source))
-    $expected += $marker
+    if ($Source -eq 'skills/save/session.py') { $expected += "`n# Installed by codex_extensions/install.ps1`n" }
+    else { $expected += $marker }
     if (-not [string]::Equals($Content, $expected, [StringComparison]::Ordinal)) {
         throw "Installed text doesn't match $Source and the installer marker"
     }
 }
 
-function Assert-InstallConflict([string] $Filename, [switch] $Uninstall, [switch] $Upgrade, [string[]] $Components) {
+function Assert-InstallConflict([string[]] $Expected, [switch] $Uninstall, [switch] $Upgrade, [string[]] $Components) {
     $options = @{}
     if ($Uninstall) { $options.Uninstall = $true }
     if ($Upgrade) { $options.Upgrade = $true }
@@ -24,33 +25,83 @@ function Assert-InstallConflict([string] $Filename, [switch] $Uninstall, [switch
     try {
         $null = & $installer @options
     } catch {
-        if (-not $_.Exception.Message.Contains($Filename)) { throw }
+        foreach ($part in $Expected) {
+            if (-not $_.Exception.Message.Contains($part)) { throw }
+        }
         return
     }
-    throw "Expected a conflict for $Filename"
+    throw "Expected a conflict for $Expected"
 }
 
 function New-TestCheckout([string] $Folder) {
     foreach ($relative in 'install.ps1', 'uninstall.ps1', 'security/legacy.json', 'global/AGENTS.md',
         'skills/critical-review/SKILL.md', 'skills/code-review/SKILL.md', 'skills/code-review/languages.md',
         'skills/security-audit/SKILL.md', 'skills/security-audit/web.md', 'skills/security-audit/infrastructure.md',
-        'skills/implement-batch/SKILL.md', 'skills/review-output-contract.md') {
+        'skills/implement-batch/SKILL.md', 'skills/review-output-contract.md', 'skills/save/SKILL.md', 'skills/save/session.py') {
         $path = Join-Path $Folder $relative
         [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
         [IO.File]::Copy((Join-Path $repo $relative), $path)
     }
 }
 
-function Assert-UpgradeRollback($InstructionsRecord, $Workflow) {
+function Assert-WorkflowGroup([string] $Agents) {
+    $record = Join-Path $Agents 'codex_extensions/workflows.json'
+    $state = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($record))
+    if (@(Get-ChildItem -LiteralPath (Join-Path $Agents 'skills') -Recurse -File).Count -ne 12 -or
+        @($state.files.PSObject.Properties).Count -ne 12) { throw 'Expected twelve installed and recorded workflow files' }
+    foreach ($key in 'skills/save/SKILL.md', 'skills/save/session.py') {
+        $path = Join-Path $Agents $key
+        Assert-InstalledText ([IO.File]::ReadAllText($path)) $key
+        if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant() -cne $state.files.$key) {
+            throw "Wrong ownership hash for $key"
+        }
+    }
+}
+
+# Build the earlier layouts independently of the current installer and Git
+# history. Match the disposable catalog against LF, then install CRLF copies.
+function New-LegacyWorkflows([string] $Agents, $Catalog, [string] $Version) {
+    $files = [ordered]@{}
+    foreach ($name in 'critical-review', 'code-review', 'security-audit', 'implement-batch') {
+        $files["skills/$name/SKILL.md"] = "skills/$name/SKILL.md"
+        if ($name -ne 'implement-batch') { $files["skills/$name/contract.md"] = 'skills/review-output-contract.md' }
+    }
+    if ($Version -ne '187ad11') {
+        foreach ($key in 'skills/code-review/languages.md', 'skills/security-audit/web.md', 'skills/security-audit/infrastructure.md') {
+            $files[$key] = $key
+        }
+    }
+    $hashes = [ordered]@{}
+    foreach ($key in $files.Keys) {
+        $path = Join-Path $Agents $key
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($path))
+        $source = $files[$key]
+        $lf = "# Legacy $Version $source`n"
+        if ($Version -ne 'recorded') {
+            [IO.File]::WriteAllText($path, $lf)
+            $Catalog.$Version.$source = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        [IO.File]::WriteAllText($path, $lf.Replace("`n", "`r`n") + $marker)
+        $hashes[$key] = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    }
+    if ($Version -eq 'recorded') {
+        $record = Join-Path $Agents 'codex_extensions/workflows.json'
+        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($record))
+        $state = [ordered]@{ version = 1; component = 'Workflows'; root = $Agents; files = $hashes }
+        [IO.File]::WriteAllText($record, ($state | ConvertTo-Json -Compress))
+    }
+}
+
+function Assert-UpgradeRollback($Applied, $Pending) {
     # Change a pending destination after a real replacement, before the next
     # write. The installer must restore the earlier files and leave ours alone.
     try {
         & $installer -Upgrade -Verbose -WarningAction Stop 4>&1 | ForEach-Object {
-            if ("$_" -ceq "Applied $InstructionsRecord") { [IO.File]::WriteAllText($Workflow, 'concurrent edit') }
+            if ("$_" -ceq "Applied $Applied") { [IO.File]::WriteAllText($Pending, 'concurrent edit') }
         }
     } catch {
         if (-not $_.Exception.Message.Contains('File changed during installation')) { throw }
-        if ([IO.File]::ReadAllText($Workflow) -cne 'concurrent edit') { throw 'Rollback overwrote a concurrent edit' }
+        if ([IO.File]::ReadAllText($Pending) -cne 'concurrent edit') { throw 'Rollback overwrote a concurrent edit' }
         return
     }
     throw 'Expected the interrupted upgrade to stop'
@@ -62,16 +113,36 @@ try {
     $target = Join-Path $env:USERPROFILE '.codex/AGENTS.md'
     $skills = Join-Path $env:USERPROFILE '.agents/skills'
     $preview = & $installer -WhatIf
-    if (-not ($preview -match 'AGENTS.md') -or (Test-Path -LiteralPath $env:USERPROFILE)) { throw 'Preview wrote files or omitted changes' }
+    if (-not ($preview -match 'AGENTS.md') -or -not ($preview -match 'session.py') -or
+        (Test-Path -LiteralPath $env:USERPROFILE)) { throw 'Preview wrote files or omitted changes' }
     $null = & $installer -Upgrade
     if (Test-Path -LiteralPath $env:USERPROFILE) { throw 'Upgrade installed absent groups' }
     & $installer
     if ((& $installer) -notcontains 'No changes needed.') { throw 'Repeat install changed files' }
-    # The last installer before ownership records copied these same ten workflow files.
+    Assert-WorkflowGroup (Join-Path $env:USERPROFILE '.agents')
     $record = Join-Path $env:USERPROFILE '.codex/codex_extensions/instructions.json'
     $workRecord = Join-Path $env:USERPROFILE '.agents/codex_extensions/workflows.json'
-    [IO.File]::Delete($record)
+    # No Windows installer shipped save before records. Even exact marked
+    # copies cannot be adopted or removed if the record is missing.
+    $workState = [IO.File]::ReadAllText($workRecord)
     [IO.File]::Delete($workRecord)
+    Assert-InstallConflict 'Unowned file' -Upgrade
+    Assert-InstallConflict 'Unowned file' -Uninstall
+    if (Test-Path -LiteralPath $workRecord) { throw 'Adopted unowned save files' }
+    # An interrupted install can leave ten current files before save and the
+    # record are written. Only historical releases owned that layout.
+    $save = Join-Path $skills 'save'
+    $aside = Join-Path $root 'save aside'
+    [IO.Directory]::Move($save, $aside)
+    Assert-InstallConflict 'incomplete' -Upgrade
+    Assert-InstallConflict 'incomplete' -Uninstall
+    if ((Test-Path -LiteralPath $save) -or (Test-Path -LiteralPath $workRecord) -or
+        (Test-Path -LiteralPath (Join-Path $env:USERPROFILE '.agents/codex_extensions/backups'))) {
+        throw 'Changed an interrupted workflow installation'
+    }
+    [IO.Directory]::Move($aside, $save)
+    [IO.File]::WriteAllText($workRecord, $workState)
+    [IO.File]::Delete($record)
     $adoption = & $installer -Upgrade
     if (($adoption -match 'Replace') -or -not (Test-Path -LiteralPath $record) -or
         -not (Test-Path -LiteralPath $workRecord)) { throw 'Current legacy installation not adopted in place' }
@@ -88,11 +159,13 @@ try {
             if (-not $contract.StartsWith('# Shared review contract')) { throw "Wrong contract: $name" }
         }
     }
-    foreach ($relative in 'code-review/languages.md', 'security-audit/web.md', 'security-audit/infrastructure.md') {
+    foreach ($relative in 'code-review/languages.md', 'security-audit/web.md', 'security-audit/infrastructure.md',
+        'save/SKILL.md', 'save/session.py') {
         $path = Join-Path $skills $relative
         $reference = [IO.File]::ReadAllText($path)
         Assert-InstalledText $reference "skills/$relative"
-        [IO.File]::WriteAllText($path, 'mine')
+        $edit = "mine`n" + $reference
+        [IO.File]::WriteAllText($path, $edit)
         $filename = [IO.Path]::GetFileName($path)
         Assert-InstallConflict $filename -Uninstall
         Assert-InstallConflict $filename -Upgrade
@@ -102,15 +175,14 @@ try {
         if (Test-Path -LiteralPath $target) { throw 'Partial installation' }
         $null = & $installer -Components Instructions
         $null = & $installer -Components Instructions -Upgrade
-        if ([IO.File]::ReadAllText($path) -cne 'mine') { throw "Lost edits to $relative" }
+        if ([IO.File]::ReadAllText($path) -cne $edit) { throw "Lost edits to $relative" }
         [IO.File]::WriteAllText($path, $reference)
     }
     [IO.File]::Delete($target)
     Assert-InstallConflict 'AGENTS.md' -Upgrade
     [IO.File]::WriteAllText($target, $original)
-    if (Test-Path -LiteralPath (Join-Path $skills 'save')) { throw 'Unexpected save skill' }
     [IO.File]::AppendAllText($target, 'personal')
-    Assert-InstallConflict 'AGENTS.md'
+    Assert-InstallConflict @('AGENTS.md', 'Missing or modified file', 'restore the installed copy')
     Assert-InstallConflict 'AGENTS.md' -Uninstall
     try {
         $null = & $uninstaller
@@ -128,6 +200,9 @@ try {
         throw 'Expected only workflows to be removed and backed up'
     }
     Assert-InstalledText ([IO.File]::ReadAllText((Join-Path $backup[0] 'skills/code-review/SKILL.md'))) 'skills/code-review/SKILL.md'
+    foreach ($key in 'skills/save/SKILL.md', 'skills/save/session.py') {
+        Assert-InstalledText ([IO.File]::ReadAllText((Join-Path $backup[0] $key))) $key
+    }
     if ([IO.File]::ReadAllText($target) -cne ($original + 'personal')) { throw 'Lost user edits' }
     [IO.File]::WriteAllText($target, $original)
     $null = & $installer -Uninstall
@@ -155,13 +230,18 @@ try {
     # workflows group has ever been installed.
     $personalInstructions = Join-Path $env:CODEX_HOME 'AGENTS.md'
     [IO.File]::WriteAllText($personalInstructions, 'personal instructions')
+    $advice = @('AGENTS.md', 'powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Components Workflows -WhatIf',
+        'py -3 -I security/instructions.py install --dry-run')
+    Assert-InstallConflict $advice
+    if (Test-Path -LiteralPath $workRecord) { throw 'Partial installation after instructions conflict' }
     $null = & $installer -Components Workflows
     $null = & $installer -Upgrade -WhatIf
     $null = & $installer -Upgrade
     if ([IO.File]::ReadAllText($personalInstructions) -cne 'personal instructions') { throw 'Changed personal instructions' }
-    Assert-InstallConflict 'AGENTS.md'
+    Assert-InstallConflict $advice
     [IO.File]::WriteAllText($personalInstructions, 'personal instructions', [Text.Encoding]::Unicode)
     $priorBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($personalInstructions))
+    Assert-InstallConflict $advice -Components Instructions
     $upgradeSource = Join-Path $root 'workflows only'
     New-TestCheckout $upgradeSource
     $updatedSkill = 'skills/implement-batch/SKILL.md'
@@ -271,10 +351,47 @@ try {
         throw 'Removal after checkout change failed'
     }
 
-    # Recreate a seven-file legacy workflow set without requiring Git history.
-    # Give the disposable catalog known LF digests and the installed bodies CRLF.
+    # The previous ten-file group can have a record or predate records.
     $catalogPath = Join-Path $checkout 'security/legacy.json'
     $catalog = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($catalogPath))
+    foreach ($version in 'fe6c3d6', '7db632c', 'recorded') {
+        $env:USERPROFILE = Join-Path $root "ten files $version"
+        $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex'
+        $agents = Join-Path $env:USERPROFILE '.agents'
+        $workRecord = Join-Path $agents 'codex_extensions/workflows.json'
+        $recorded = $version -eq 'recorded'
+        New-LegacyWorkflows $agents $catalog $version
+        [IO.File]::WriteAllText($catalogPath, ($catalog | ConvertTo-Json -Depth 4))
+        if (@(Get-ChildItem -LiteralPath (Join-Path $agents 'skills') -Recurse -File).Count -ne 10 -or
+            (Test-Path -LiteralPath $workRecord) -ne $recorded) { throw "Wrong legacy fixture for $version" }
+        $save = Join-Path $agents 'skills/save'
+        [void][IO.Directory]::CreateDirectory($save)
+        foreach ($name in 'SKILL.md', 'session.py') {
+            $path = Join-Path $save $name
+            [IO.File]::WriteAllText($path, 'mine')
+            Assert-InstallConflict @('Unowned file', $path) -Upgrade
+            if ([IO.File]::ReadAllText($path) -cne 'mine' -or (Test-Path -LiteralPath $workRecord) -ne $recorded) {
+                throw "Unowned save file modified during $version migration"
+            }
+            [IO.File]::Delete($path)
+        }
+        $preview = & $installer -Upgrade -WhatIf
+        if (-not ($preview -match 'Create .*session.py') -or (Get-ChildItem -LiteralPath $save -File)) {
+            throw "Bad preview of $version migration"
+        }
+        if ($recorded) {
+            $oldState = [IO.File]::ReadAllText($workRecord)
+            Assert-UpgradeRollback (Join-Path $save 'session.py') $workRecord
+            if (Get-ChildItem -LiteralPath $save -File) { throw 'Rollback left newly added save files' }
+            [IO.File]::WriteAllText($workRecord, $oldState)
+        }
+        $null = & $installer -Upgrade
+        Assert-WorkflowGroup $agents
+        if (Test-Path -LiteralPath $env:CODEX_HOME) { throw 'Upgrading workflows created a Codex home' }
+        $null = & $installer -Uninstall
+    }
+
+    # Recreate a seven-file legacy workflow set with global instructions.
     $fixture = Join-Path $root 'legacy.md'
     $env:USERPROFILE = Join-Path $root 'legacy user'
     $env:CODEX_HOME = Join-Path $env:USERPROFILE '.codex'
@@ -285,19 +402,7 @@ try {
     [IO.File]::WriteAllText($fixture, $legacyInstructions)
     $catalog.'187ad11'.'global/AGENTS.md' = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
     [IO.File]::WriteAllText($target, $legacyInstructions + $marker)
-    foreach ($name in 'critical-review', 'code-review', 'security-audit', 'implement-batch') {
-        $folder = Join-Path $skills $name
-        [void][IO.Directory]::CreateDirectory($folder)
-        $legacyFiles = @{ 'SKILL.md' = "skills/$name/SKILL.md" }
-        if ($name -ne 'implement-batch') { $legacyFiles['contract.md'] = 'skills/review-output-contract.md' }
-        foreach ($key in $legacyFiles.Keys) {
-            $source = $legacyFiles[$key]
-            $lf = "# Legacy $source`n"
-            [IO.File]::WriteAllText($fixture, $lf)
-            $catalog.'187ad11'.$source = (Get-FileHash -LiteralPath $fixture -Algorithm SHA256).Hash.ToLowerInvariant()
-            [IO.File]::WriteAllText((Join-Path $folder $key), $lf.Replace("`n", "`r`n") + $marker)
-        }
-    }
+    New-LegacyWorkflows (Join-Path $env:USERPROFILE '.agents') $catalog '187ad11'
     [IO.File]::WriteAllText($catalogPath, ($catalog | ConvertTo-Json -Depth 4))
     $last = Join-Path $skills 'implement-batch/SKILL.md'
     $copy = [IO.File]::ReadAllText($last)
@@ -308,8 +413,8 @@ try {
     [IO.File]::WriteAllText($last, $copy)
     if ([IO.File]::ReadAllText($target) -cne ($legacyInstructions + $marker)) { throw 'Incomplete legacy set changed instructions' }
     $null = & $installer -Upgrade
-    if (@(Get-ChildItem -LiteralPath $skills -Recurse -File).Count -ne 10 -or
-        [IO.File]::ReadAllText($last) -cne ('new workflow' + $marker) -or
+    Assert-WorkflowGroup (Join-Path $env:USERPROFILE '.agents')
+    if ([IO.File]::ReadAllText($last) -cne ('new workflow' + $marker) -or
         [IO.File]::ReadAllText($target) -cne ('another checkout revision' + $marker)) { throw 'Legacy upgrade failed' }
     $null = & $installer -Uninstall
 

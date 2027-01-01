@@ -1,7 +1,7 @@
 #requires -Version 5.1
 <#
 .SYNOPSIS
-Install global Codex instructions and four Markdown workflows for this user.
+Install global Codex instructions and five workflow skills for this user.
 .PARAMETER Upgrade
 Update only installed components after updating the checkout.
 .PARAMETER Uninstall
@@ -20,11 +20,15 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$marker = "`n<!-- Installed by codex_extensions/install.ps1 -->`n"
 $utf8 = [Text.UTF8Encoding]::new($false, $true)
 $backupId = [guid]::NewGuid().ToString('N')
 $changes = [Collections.Generic.List[object]]::new()
 $observed = @{}
+
+function Get-CodexMarker([string] $Key) {
+    if ($Key -like '*.py') { return "`n# Installed by codex_extensions/install.ps1`n" }
+    return "`n<!-- Installed by codex_extensions/install.ps1 -->`n"
+}
 
 function Get-CodexRoot([string] $Path) {
     if (-not $Path) { throw 'Set USERPROFILE or use an absolute CODEX_HOME for instructions.' }
@@ -73,15 +77,18 @@ function Get-CodexHash([string] $Text) {
 # three copies of the shared review contract. Git may have checked out CRLF.
 function Assert-CodexLegacy($Files, $Before, $After, $Root) {
     $legacy = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'security/legacy.json')))
-    $current = @{}
     $actual = @{}
+    $legacyKeys = @()
     foreach ($key in $Files.Keys) {
-        $source = $Files[$key]
-        $text = $After[$key]
-        if ($null -ne $text) {
-            $current[$source] = Get-CodexHash ($text.Substring(0, $text.Length - $marker.Length).Replace("`r`n", "`n"))
-        }
+        # Older Windows installers never delivered save. The shared catalog
+        # includes Linux save hashes, which cannot establish Windows ownership.
         $copy = $Before[$key]
+        if ($key -like 'skills/save/*') {
+            if ($null -ne $copy) { throw "Unowned file: $(Join-Path $Root $key). Move it aside before retrying." }
+            continue
+        }
+        $legacyKeys += $key
+        $marker = Get-CodexMarker $key
         if ($null -eq $copy) { continue }
         if (-not $copy.EndsWith($marker, [StringComparison]::Ordinal)) {
             throw "Existing or modified file: $(Join-Path $Root $key). Back it up and reconcile it before retrying."
@@ -91,11 +98,18 @@ function Assert-CodexLegacy($Files, $Before, $After, $Root) {
         if ($body -cne $lf -and $body -cne $lf.Replace("`n", "`r`n")) {
             throw "Mixed line endings in $(Join-Path $Root $key). Restore the original file before retrying."
         }
+        # Only instructions can match the checkout directly. Ten current
+        # workflow files could be an interrupted install.
+        if ($key -eq 'AGENTS.md') {
+            $text = $After[$key]
+            $source = $text.Substring(0, $text.Length - $marker.Length)
+            if ([string]::Equals($lf, $source.Replace("`r`n", "`n"), [StringComparison]::Ordinal)) { return }
+        }
         $actual[$key] = Get-CodexHash $lf
     }
-    foreach ($release in $current, $legacy.'7db632c', $legacy.'187ad11') {
+    foreach ($release in $legacy.'fe6c3d6', $legacy.'7db632c', $legacy.'187ad11') {
         $matchesRelease = $true
-        foreach ($key in $Files.Keys) {
+        foreach ($key in $legacyKeys) {
             $source = $Files[$key]
             if ($actual[$key] -cne $release.$source) { $matchesRelease = $false; break }
         }
@@ -148,19 +162,26 @@ function Add-CodexComponent([string] $Name, [string] $Root, $Files, $References 
             $Files[$key] = $key
         }
     }
-    if ($null -eq $record -and ($Upgrade -or $Uninstall)) {
+    $installedOnly = $Upgrade -or $Uninstall
+    if ($null -eq $record -and ($installedOnly -or $Name -eq 'Instructions')) {
         # Personal files can use other encodings. Identify the ASCII marker
         # before requiring strict UTF-8 for an entire legacy group.
         $marked = $false
         foreach ($key in $Files.Keys) {
             $path = Join-Path $Root $key
-            if ((Test-CodexFile $path) -and
-                [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path)).Contains($marker.Trim())) {
+            if (-not (Test-CodexFile $path)) { continue }
+            $marker = Get-CodexMarker $key
+            if ([Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($path)).Contains($marker.Trim())) {
                 $marked = $true
                 break
             }
+            if (-not $installedOnly) {
+                throw ("Personal instructions at $path. Preview just the skills with " +
+                    "powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Components Workflows -WhatIf. " +
+                    "For a UTF-8 file, preview adding a marked section with py -3 -I security/instructions.py install --dry-run.")
+            }
         }
-        if (-not $marked) {
+        if ($installedOnly -and -not $marked) {
             Write-Output "$Name - not installed. Skipping."
             return
         }
@@ -184,6 +205,7 @@ function Add-CodexComponent([string] $Name, [string] $Root, $Files, $References 
                 if ($null -ne $copy) { throw "Unowned file: $(Join-Path $Root $key). Move it aside before retrying." }
                 continue
             }
+            $marker = Get-CodexMarker $key
             if ($null -eq $copy -or -not $copy.EndsWith($marker, [StringComparison]::Ordinal) -or
                 (Get-CodexHash $copy) -cne $state.files.$key) {
                 throw "Missing or modified file: $(Join-Path $Root $key). Preserve edits and restore the installed copy before retrying."
@@ -196,7 +218,7 @@ function Add-CodexComponent([string] $Name, [string] $Root, $Files, $References 
     if (-not $Uninstall -or $null -eq $record) {
         foreach ($key in $Files.Keys) {
             if ($References.Contains($key) -and -not $References[$key]) { continue }
-            $after[$key] = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $Files[$key])) + $marker
+            $after[$key] = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $Files[$key])) + (Get-CodexMarker $key)
             $hashes[$key] = Get-CodexHash $after[$key]
         }
         if ($installed -and $null -eq $record) { Assert-CodexLegacy $Files $before $after $Root }
@@ -264,11 +286,14 @@ if ($Components -contains 'Workflows') {
             $files["skills/$name/contract.md"] = 'skills/review-output-contract.md'
         }
     }
-    # Keep retired references here with $false so only their owned copies can be removed.
+    # Additions to the original group may be absent from older records.
+    # Keep retired paths here with $false so only their owned copies can be removed.
     $references = [ordered]@{
         'skills/code-review/languages.md' = $true
         'skills/security-audit/web.md' = $true
         'skills/security-audit/infrastructure.md' = $true
+        'skills/save/SKILL.md' = $true
+        'skills/save/session.py' = $true
     }
     Add-CodexComponent 'Workflows' $agents $files $references
 }

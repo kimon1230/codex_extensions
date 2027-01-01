@@ -76,6 +76,10 @@ reject_install() {
     "$root/uninstall.sh"
 }
 printf 'personal' > "$target"
+expect_failure 'instructions.py install --dry-run' "$root/install.sh" --dry-run
+if [[ $(uname -s) == Linux ]]; then
+    expect_failure './install.sh --dry-run --workflows' "$root/install.sh"
+fi
 reject_install
 [[ $(cat "$target") == personal ]]
 unlink "$target"
@@ -149,6 +153,30 @@ if command -v codex >/dev/null && command -v jq >/dev/null; then
     jq -e --rawfile doc "$target" \
         '[.. | strings | select(contains($doc | rtrimstr("\n")))] | length == 1' prompt.json
     printf 'Verified full Codex instruction discovery\n'
+    if command -v python3 >/dev/null && python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+        (
+            umask 077
+            export HOME="$tmp/personal home" CODEX_HOME="$tmp/personal codex"
+            mkdir -p "$HOME" "$CODEX_HOME"
+            printf 'My personal instruction sentinel' > "$CODEX_HOME/AGENTS.md"
+            check_personal_prompt() {
+                codex debug prompt-input > personal.json
+                jq -e --rawfile doc "$root/global/AGENTS.md" --argjson copies "$1" '
+                    [.. | strings] | join("\n") |
+                    (split("My personal instruction sentinel") | length == 2) and
+                    (split($doc | rtrimstr("\n")) | length == 1 + $copies)
+                ' personal.json >/dev/null
+            }
+            check_personal_prompt 0
+            python3 -I "$root/security/instructions.py" install
+            check_personal_prompt 1
+            python3 -I "$root/security/instructions.py" remove
+            check_personal_prompt 0
+            printf 'Verified personal instruction discovery before, during and after installation\n'
+        )
+    else
+        printf 'Skipping personal instruction discovery (requires Python 3.11+)\n'
+    fi
     if [[ $(uname -s) == Linux && -x /usr/bin/python3 ]]; then
         (
             umask 077
@@ -160,10 +188,11 @@ if command -v codex >/dev/null && command -v jq >/dev/null; then
             # The CLI may abbreviate a skill path using a shared root alias.
             jq -e --arg dir "$HOME/.agents/skills" \
                 'any(.. | strings; contains($dir))' skills.json >/dev/null
-            for name in critical-review code-review security-audit implement-batch; do
+            for name in critical-review code-review security-audit implement-batch save; do
                 jq -e --arg file "/$name/SKILL.md" \
                     'any(.. | strings; contains($file))' skills.json >/dev/null
             done
+            [[ -f "$HOME/.agents/skills/save/session.py" ]]
             [[ $(cat "$CODEX_HOME/config.toml") == 'sandbox_mode = "workspace-write"' ]]
             printf 'Verified standalone workflow discovery\n'
         )

@@ -35,15 +35,16 @@ class Hook:
         self.project(self.root)
         self.allow.write_text(f"{self.root}\n")
 
-    def project(self, folder: Path) -> None:
+    def project(self, folder: Path, *, repository: bool = True) -> None:
         folder.mkdir()
-        subprocess.run(
-            ["/usr/bin/git", "init", "-q"],
-            cwd=folder,
-            env=self.env,
-            timeout=10,
-            check=True,
-        )
+        if repository:
+            subprocess.run(
+                ["/usr/bin/git", "init", "-q"],
+                cwd=folder,
+                env=self.env,
+                timeout=10,
+                check=True,
+            )
         (folder / "pyproject.toml").touch()
         (folder / "tests").mkdir()
         tools = folder / ".venv/bin"
@@ -78,6 +79,49 @@ def scratch() -> Iterator[Path]:
 @pytest.fixture
 def hook(scratch: Path) -> Hook:
     return Hook(scratch)
+
+
+def test_stop_limits_changes_to_the_selected_python_project(hook: Hook) -> None:
+    service = hook.root / "service"
+    hook.project(service, repository=False)
+    with (hook.root / ".git/info/exclude").open("a") as exclusions:
+        exclusions.write("\n.venv/\npyproject.toml\n")
+    assert not subprocess.check_output(
+        ["/usr/bin/git", "status", "--porcelain"], cwd=hook.root, env=hook.env
+    )
+    assert hook.run(service, hook_event_name="Stop") == {}
+    assert not hook.log.exists()
+
+    readme = hook.root / "README.md"
+    readme.touch()
+    assert hook.run(service, hook_event_name="Stop") == {}
+    assert not hook.log.exists()
+    readme.unlink()
+
+    (service / "changed.py").touch()
+    for folder in (service, hook.root):
+        assert hook.run(folder, hook_event_name="Stop") == {}
+        assert hook.log.read_text().splitlines() == [
+            str(folder),
+            str(folder / ".venv/bin/pytest"),
+            "--tb=short",
+            "-q",
+            "--no-header",
+            "-x",
+            ".",
+        ]
+        hook.log.unlink()
+
+
+def test_stop_does_not_cross_a_repository_without_a_manifest(hook: Hook) -> None:
+    nested = hook.root / "nested"
+    hook.project(nested)
+    (nested / "pyproject.toml").unlink()
+    hook.allow.write_text(f"{hook.root}\n{nested}\n")
+    assert hook.run(nested, hook_event_name="Stop") == {}
+    assert not hook.log.exists()
+    assert hook.run(hook.root, hook_event_name="Stop") == {}
+    assert hook.log.read_text().splitlines()[1] == str(hook.root / ".venv/bin/pytest")
 
 
 def test_stop_requires_exact_nested_root_and_its_own_pytest(hook: Hook) -> None:

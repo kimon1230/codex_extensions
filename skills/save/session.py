@@ -1,19 +1,23 @@
-"""Linux checkpoint writer and Codex lifecycle adapter. Standard library only."""
+"""Portable checkpoint writer and Linux lifecycle adapter. Standard library only."""
 
-import fcntl
 import hashlib
 import json
+import ntpath
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
 import uuid
 from collections import Counter
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+WINDOWS_GIT = Path(r"C:\Program Files\Git\cmd\git.exe")
 AUTO = "\n## Auto-captured\n"
 GIT_SUMMARY = (
     r"Git paths — [0-9]+ staged, [0-9]+ unstaged, [0-9]+ untracked"
@@ -36,9 +40,53 @@ PROGRESS = "session-progress.md"
 PROJECT = "project-status.md"
 
 
+def windows_path(path: PureWindowsPath) -> bool:
+    """Require a local drive and reject device names, streams and aliases."""
+    if not path.is_absolute() or not re.fullmatch("[A-Za-z]:", path.drive):
+        return False
+    for part in path.parts[1:]:
+        if part.endswith((" ", ".")) or ":" in part:
+            return False
+        if hasattr(ntpath, "isreserved"):
+            if ntpath.isreserved(part):
+                return False
+        elif PureWindowsPath(part).is_reserved():  # Python 3.11 and 3.12
+            return False
+    return True
+
+
+def checked_stat(path: Path) -> os.stat_result | None:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode) or (
+        getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise ValueError("Unsafe link or reparse point")
+    return info
+
+
+def safe_path(path: Path) -> bool:
+    if not path.is_absolute():
+        return False
+    if sys.platform == "win32":
+        if not windows_path(PureWindowsPath(path)):
+            return False
+        for parent in reversed(path.parents):
+            checked_stat(parent)
+        checked_stat(path)
+    return path.resolve() == path
+
+
 def git(cwd: Path, *args: str) -> bytes:
+    executable = "/usr/bin/git"
+    if sys.platform == "win32":
+        if not safe_path(WINDOWS_GIT) or not WINDOWS_GIT.is_file():
+            raise ValueError(f"Git for Windows is required at {WINDOWS_GIT}")
+        executable = str(WINDOWS_GIT)
     return subprocess.run(
-        ["/usr/bin/git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+        [executable, "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
         cwd=cwd,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -50,6 +98,8 @@ def git(cwd: Path, *args: str) -> bytes:
 def identity(cwd: Path) -> tuple[Path, str, bool]:
     try:
         raw = git(cwd, "rev-parse", "--show-toplevel").removesuffix(b"\n")
+        if sys.platform == "win32":
+            raw = raw.removesuffix(b"\r")
         if b"\n" in raw or b"\r" in raw:
             raise ValueError("Multiline Git root")
         root = Path(os.fsdecode(raw))
@@ -68,6 +118,8 @@ def identity(cwd: Path) -> tuple[Path, str, bool]:
         except subprocess.CalledProcessError:
             pass
         else:
+            if sys.platform == "win32":
+                origin = origin.replace("\\", "/")
             remote = re.split(r"[?#]", origin)[0].rstrip("/")
             if "://" not in remote or "/" in remote.split("://", 1)[1]:
                 name = re.split(r"[:/]", remote)[-1].removesuffix(".git") or name
@@ -77,26 +129,28 @@ def identity(cwd: Path) -> tuple[Path, str, bool]:
     return root, name, repo
 
 
-def read(path: Path) -> str:
-    if path.is_symlink():
-        raise ValueError("Unsafe status file")
-    if not path.exists():
-        return ""
-    if not path.is_file() or path.stat().st_nlink != 1:
+def status_file(path: Path) -> os.stat_result | None:
+    info = checked_stat(path)
+    if info and (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1):
         raise ValueError("Unexpected status file")
-    return path.read_bytes().decode()
+    return info
+
+
+def read(path: Path) -> str:
+    return path.read_bytes().decode() if status_file(path) else ""
 
 
 def write(path: Path, text: str) -> None:
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as stream:
-        tmp = Path(stream.name)
-        try:
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    tmp = Path(stream.name)
+    try:
+        with stream:
             stream.write(text.encode())
             stream.flush()
             os.fsync(stream.fileno())
-            os.replace(tmp, path)
-        finally:
-            tmp.unlink(missing_ok=True)
+        os.replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def category(path: Path) -> str:
@@ -221,10 +275,42 @@ def checkpoint(data: dict, stamp: str) -> tuple[str, str]:
     )
 
 
+@contextmanager
+def locked(folder: Path) -> Iterator[None]:
+    if sys.platform == "win32":
+        import msvcrt
+
+        # Keep a stable lock file across atomic replacements and process exits.
+        path = folder / ".lock"
+        status_file(path)
+        fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            info = status_file(path)
+            if info is None or not os.path.samestat(info, os.fstat(fd)):
+                raise ValueError("Unsafe checkpoint lock")
+            msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+            try:
+                yield
+            finally:
+                msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+        finally:
+            os.close(fd)
+        return
+
+    import fcntl
+
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
 def run(mode: str, data: dict, cwd: Path) -> None:
     root, name, repo = identity(cwd)
     folder = HOME / "status" / name
-    if not folder.is_absolute() or folder.resolve() != folder:
+    if not safe_path(folder):
         raise ValueError("Unsafe status path")
     if mode == "paths" and not folder.exists():
         print(folder)
@@ -232,12 +318,8 @@ def run(mode: str, data: dict, cwd: Path) -> None:
     if mode == "SessionEnd" and not repo:
         return
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
+    with locked(folder):
         update(folder, root, repo, mode, data)
-    finally:
-        os.close(fd)
 
 
 def update(folder: Path, root: Path, repo: bool, mode: str, data: dict) -> None:
@@ -267,6 +349,9 @@ def update(folder: Path, root: Path, repo: bool, mode: str, data: dict) -> None:
             )
         state["root"] = owner
     if mode == "paths":
+        # The caller reads both histories directly before preparing a save.
+        status_file(folder / PROGRESS)
+        status_file(folder / PROJECT)
         print(folder)
         return
     progress = read(folder / PROGRESS)
@@ -389,7 +474,11 @@ def publish(folder: Path, values: dict) -> None:
 def main() -> None:
     os.umask(0o077)
     (mode,) = sys.argv[1:]
-    data = {} if mode == "paths" else json.load(sys.stdin)
+    if mode == "hook" and sys.platform != "linux":
+        raise ValueError("Session hooks require Linux")
+    if sys.platform == "win32":
+        sys.stdout.reconfigure(encoding="utf-8")
+    data = {} if mode == "paths" else json.load(sys.stdin.buffer)
     cwd = Path.cwd()
     if mode == "hook":
         mode = data["hook_event_name"]
