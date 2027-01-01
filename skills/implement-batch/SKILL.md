@@ -1,0 +1,43 @@
+---
+name: implement-batch
+description: Implement one numbered batch from an existing approved development plan. Coordinate independent tasks, resolve dependencies, validate the integrated changes and checkpoint progress.
+---
+
+# Implement a batch
+
+Main session only. Accept a plan path and optional positive batch number. Preserve user work, leave Git publication to the user and honor project approval gates. Never delegate this workflow recursively.
+
+## 1. Establish scope
+
+Use the named plan or the active plan in the latest checkpoint. Otherwise resolve the project as for $save and list Markdown plans by recency under the Codex plans directory. Exclude decision logs. Ask when the plan is missing or ambiguous. If inferring the next unfinished batch, confirm it unless the user already authorized the sequence. Verify prior batches on disk, mandatory $critical-review and required approvals before implementation.
+
+Extract deliverables, affected paths, acceptance tests and dependencies. Check status including untracked files and record baseline failures. Read relevant source and CI. Flag a task meeting two or more criteria below and recommend splitting it. The user can override the recommendation.
+
+- More than five files
+- More than three acceptance criteria
+- Cross-module dependencies
+
+## 2. Assign the work
+
+Map each task to an owner and list its input and output files. Run independent modules in parallel through subagents where authorized and available. Use the inherited model and fresh context where supported. Keep shared files with the coordinator. Serialize overlapping work and dependent modules. For small tasks or unavailable delegation, identify direct execution and cover the same checks. Report permission and capability failures immediately.
+
+Give each worker the full task text, exact owned paths, relevant interfaces and project conventions, acceptance criteria and validation commands. Include the following directions.
+
+> Implement only your assigned module. Preserve concurrent edits and respect project conventions. Add meaningful tests for each public behavior and reachable failure. Do not edit shared progress, delegate, commit or push. Report created and modified files, test counts, commands, evidence, open questions and one status.
+>
+> - STATUS: DONE — complete and validated.
+> - STATUS: DONE_WITH_CONCERNS — tests pass, explain remaining concerns.
+> - STATUS: NEEDS_CONTEXT — identify missing information.
+> - STATUS: BLOCKED — describe the technical blocker and remaining work.
+
+## 3. Integrate and verify
+
+Read every report and inspect actual changes. Resolve concerns explicitly. Supply missing context once, then treat repeated requests as blocked. Check for contradictory completion claims, placeholders, deferred work or skipped validation. Re-read the relevant files and mark unresolved items as failures. Check integration boundaries, naming, duplicated logic, imports and test discovery.
+
+Run documented full tests, formatting checks, lint without fixes and type checks. Verify hook results before relying on them. Use the project virtual environment. Handle failures in the main session. After three failed attempts on a problem stop and explain the evidence. Count a cascade strike when a distinct repair breaks a previously passing module, excluding shared fixture failures. Report the running count on failures and stop at three strikes per batch for a design reassessment.
+
+Apply $code-review for more than three changed source files and $security-audit for input handling, authentication or external integrations. Follow their remediation approval gates. Avoid claiming independent validation if unavailable.
+
+## 4. Hand off
+
+Report batch number, complete or blocked status, file changes, test counts, measured coverage if available, decisions, unresolved risks and the next batch or blocker. Invoke $save from the main session. Advance only if authorized.

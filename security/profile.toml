@@ -1,0 +1,52 @@
+
+# BEGIN codex_extensions security
+[permissions.personal-dev.filesystem]
+":minimal" = "read"
+@RUNTIME@
+@PLANS@ = "write"
+@STATUS@ = "write"
+
+[permissions.personal-dev.filesystem.":workspace_roots"]
+"." = "write"
+".git" = "read"
+".agents" = "read"
+".codex" = "read"
+"**/.env" = "deny"
+"**/.env.local" = "deny"
+"**/.env.production" = "deny"
+"**/.env.staging" = "deny"
+"**/.env.test" = "deny"
+"**/.env.development" = "deny"
+"**/.ssh" = "deny"
+"**/.aws" = "deny"
+"**/.gnupg" = "deny"
+"**/.npmrc" = "deny"
+"**/.pypirc" = "deny"
+"**/.netrc" = "deny"
+"**/.git-credentials" = "deny"
+"**/.credentials.json" = "deny"
+"**/.codex/auth.json" = "deny"
+"**/credentials" = "deny"
+"**/credentials.*" = "deny"
+"**/secrets" = "deny"
+"**/secrets.*" = "deny"
+"**/id_rsa*" = "deny"
+"**/id_ed25519*" = "deny"
+"**/id_ecdsa*" = "deny"
+"**/id_dsa*" = "deny"
+"**/*.key" = "deny"
+"**/*.pem" = "deny"
+"**/*.pfx" = "deny"
+"**/*.p12" = "deny"
+
+[permissions.personal-dev.network]
+enabled = false
+
+[[hooks.PreToolUse]]
+matcher = "^(Bash|apply_patch)$"
+
+[[hooks.PreToolUse.hooks]]
+type = "command"
+command = @GUARD@
+timeout = 5
+# END codex_extensions security

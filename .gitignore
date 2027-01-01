@@ -1,0 +1,46 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Temporary test directories
+.*-test-*/
+.sessions-*/
+.discovery-*/
+
+# Local configuration
+.env
+.env.*
+.codex/
+.claude/
+.agents/
+.ssh
+.aws
+.gnupg
+.npmrc
+.pypirc
+.netrc
+.git-credentials
+.credentials.json
+credentials
+credentials.*
+secrets
+secrets.*
+id_rsa*
+id_ed25519*
+id_ecdsa*
+id_dsa*
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Editors
+.vscode/
+.idea/
+*.swp
