@@ -73,8 +73,9 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
 | [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
-| [test_install.sh](tests/test_install.sh) | Global instructions link, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery |
-| [test_install.ps1](tests/test_install.ps1) | Windows instructions and workflows, conflicts, custom homes, repeat runs, and removal |
+| [test_upgrade.py](tests/test_upgrade.py) | Linux previews, upgrades, legacy migration, retired files, backups, rollback, and hook trust |
+| [test_install.sh](tests/test_install.sh) | Global instructions link, relocation, selection, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery |
+| [test_install.ps1](tests/test_install.ps1) | Windows component selection, migration, conflicts, backups, rollback, custom homes, and both removal commands |
 
 ### PowerShell installer test
 
@@ -115,7 +116,7 @@ Codex sends a JSON event on standard input. Installed commands use `/usr/bin/pyt
 - [python_hooks.py](security/python_hooks.py) checks the allowlist and Git root before selecting tools. It reports advisory failures through `systemMessage`. It skips subagent events, recursive Stop calls, and Git directory or worktree overrides.
 - [session.py](skills/save/session.py) shares project resolution and storage across the `paths`, `save`, and `hook` modes.
 
-The checkout's installer modules can import siblings. The shell scripts run `sessions.py` and `extensions.py` with `-B -E -s` so the script directory remains available for imports such as `from manage import replace_config`. Adding a checkout-only import to an installed handler breaks that separation. Exercise the installed copy in a temporary home when changing imports.
+The shell scripts run [installer.py](security/installer.py) with `-B -E -s` so the checkout's installer modules can import siblings. Installed handlers must work independently of the checkout. Exercise them in a temporary home when changing imports.
 
 ### Atomic edits and formatting
 
@@ -142,19 +143,25 @@ The helper derives a project name from the origin, Git root, or working director
 
 ### Install mechanism
 
-[install.ps1](install.ps1) uses the Windows user profile for skills and honors `CODEX_HOME` for global instructions. It checks all destinations before writing and adds an ownership comment to the Markdown copies. The `-Uninstall` switch compares each file with its expected content before removal. Keep the script compatible with Windows PowerShell 5.1 and PowerShell 7.
+[install.ps1](install.ps1) targets Windows PowerShell 5.1 and PowerShell 7. It checks the selected groups before writing. The instructions record lives under `$CODEX_HOME\codex_extensions` and the shared workflow record under `%USERPROFILE%\.agents\codex_extensions`. Each managed copy includes an ownership comment. Use a private Codex home because backups inherit the destination's permissions.
 
-[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the global instructions link directly on Linux and macOS. Use portable utility options for this path. On Linux, each optional flag selects a Python installer and a marked section of `$CODEX_HOME/config.toml`.
+[uninstall.ps1](uninstall.ps1) forwards `-Components` and common PowerShell parameters such as `-WhatIf` and `-Confirm` to `install.ps1 -Uninstall`. Keep confirmation, ownership checks, backups and rollback in the installer so both commands behave identically.
+
+[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the instructions link directly on Linux and macOS. Keep this path portable and Python-free. Linux extras share a transaction for each invocation. Each component owns one marked section of `$CODEX_HOME/config.toml` and one record under `$CODEX_HOME/codex-extensions/`.
 
 | Module | Responsibilities |
 | --- | --- |
-| [manage.py](security/manage.py) | Render [profile.toml](security/profile.toml) with resolved paths, install the guard and Git rules, and select the default profile |
-| [sessions.py](security/sessions.py) | Copy the save skill and helper, register session events, and handle trust records during removal |
-| [extensions.py](security/extensions.py) | Build file and configuration snapshots for workflows and Python hooks |
+| [installer.py](security/installer.py) | Lock the Codex home, check dependencies and ownership, prepare all file changes and validate the resulting TOML |
+| [transaction.py](security/transaction.py) | Preview changes, save backups, check for concurrent edits, apply writes and reverse completed changes on failure |
+| [manage.py](security/manage.py) | Render [profile.toml](security/profile.toml), identify managed sections and validate inline hook trust |
+| [sessions.py](security/sessions.py) | Render session hooks and remove affected trust records |
+| [extensions.py](security/extensions.py) | List workflow and Python hook sources and generate their configuration |
 
-`replace_config()` parses the proposed TOML, writes a temporary file in the same directory, checks that the original bytes still match, and replaces the file. Keep unrelated settings and trust records intact. Never add trust on installation.
+Records store SHA-256 hashes of installed files. Linux also records the managed configuration separately from Codex's trust tables. Derive destinations from the installer, never from record contents. For installations predating the records, [legacy.json](security/legacy.json) lists the SHA-256 hashes of source bytes with LF line endings at `187ad11` and `7db632c`. Windows verifies the installer comment separately and accounts for CRLF checkouts. Keep historical values fixed when changing the current package.
 
-Changing a packaged file or generated block can make an older installation fail its exact-match check. Test installation, repeated installation, refusal on conflicting edits, and removal with a disposable home. For a live upgrade, follow the [update order](README.md#updating) before changing checkout versions.
+Run `.venv/bin/python -m pytest -q -rs tests/test_upgrade.py` to check the migration catalog against local Git history. Each historical check skips when its revision is unavailable. The disposable upgrade tests also exercise version changes without requiring those commits.
+
+The Linux installer writes configuration first to clear affected trust before a changed hook can run. Rollback restores the original files and records before restoring trust. A concurrent edit can prevent full rollback. Review the backup before resuming. A failed process or power loss can interrupt a multi-file update. See [recovery instructions](README.md#backups-and-recovery).
 
 ### Hook registration
 
@@ -190,7 +197,7 @@ The shared fragments cover scope, findings, and closing instructions. Keep domai
 
 Keep [verdict and coverage](README.md#reading-the-result) separate across rounds. Merge duplicate causes under one stable finding ID. Recheck each approved fix against the original failure and focus both follow-up roles on the change and immediate regressions. Carry unresolved findings and evidence gaps forward, even when the latest diff omits the affected code.
 
-Keep technology checks in adjacent reference files. List them explicitly in both [the Linux workflow installer](security/extensions.py) and [the PowerShell installer](install.ps1) and cover both installation and removal tests. Include the entire skill directory on macOS. Use the original source revision to uninstall existing snapshots before updating.
+Keep technology checks in adjacent reference files. List them explicitly in both [the Linux workflow installer](security/extensions.py) and [the PowerShell installer](install.ps1). Preserve retired paths in `KNOWN_REFERENCES` on Linux and mark them `$false` in `$references` on Windows. Test upgrades from the previous layout, edited-file refusal, and removal. On macOS copy the entire skill directory and the review contract.
 
 ### Evaluate review behavior
 

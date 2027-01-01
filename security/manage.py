@@ -5,13 +5,11 @@ import os
 import shlex
 import shutil
 import stat
-import sys
-import tempfile
 import tomllib
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parent
-HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").resolve()
+HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 CONFIG = HOME / "config.toml"
 GUARD = HOME / "codex-extensions-guard.py"
 RULE = HOME / "rules" / "codex-extensions.rules"
@@ -83,135 +81,55 @@ def trust_table(key: str, record: object) -> bytes:
     raise SystemExit("Hook trust record changed. Review manually.")
 
 
-def managed_section(before: bytes) -> tuple[bytes, bytes] | None:
-    """Accept only known templates plus Codex's own trust table for this hook."""
-    end = b"# END codex_extensions security\n"
-    if not before.startswith(HEADER) or before.count(end) != 1:
-        return None
-    body = before.split(end, 1)[0]
-    current = block().removesuffix(end)
-    for prefix in (current, block(legacy=True).removesuffix(end)):
-        if body.count(prefix) != 1:
-            continue
-        extra = body.split(prefix, 1)[1]
-        if extra:
-            if not extra.lstrip().startswith(b"[hooks.state]"):
-                return None
-            state = tomllib.loads(extra.decode())
-            records = state["hooks"]["state"]
-            allowed = {f"{CONFIG}:pre_tool_use:0:0"}
-            if b"# BEGIN codex_extensions python-hooks" in before:
-                allowed.update(
-                    f"{CONFIG}:{event}:0:0" for event in ("post_tool_use", "stop")
-                )
-            if b"# BEGIN codex_extensions sessions" in before:
-                allowed.update(
-                    f"{CONFIG}:{event}:0:0"
-                    for event in ("session_start", "session_end")
-                )
-            if state != {"hooks": {"state": records}} or not records.keys() <= allowed:
-                return None
-            remaining = extra.lstrip().removeprefix(b"[hooks.state]\n")
-            for key, record in records.items():
-                table = trust_table(key, record)
-                remaining = remaining.lstrip()
-                if not remaining.startswith(table):
-                    return None
-                remaining = remaining[len(table) :]
-            if remaining.strip():
-                return None
-        return prefix + extra + end, current + extra + end
-    return None
-
-
-def replace_config(before: bytes, after: bytes) -> None:
-    tomllib.loads(after.decode())
-    with tempfile.NamedTemporaryFile(dir=HOME, delete=False) as tmp:
-        tmp.write(after)
-    try:
-        if CONFIG.read_bytes() != before:
-            raise SystemExit("Config changed during installation. Retry.")
-        os.replace(tmp.name, CONFIG)
-    finally:
-        Path(tmp.name).unlink(missing_ok=True)
-
-
-def main(action: str) -> None:
-    check_directories(RULE.parent)
-    for path in (CONFIG, GUARD, RULE, RULE.parent, HOME / "plans", HOME / "status"):
-        if path.is_symlink():
-            raise SystemExit(f"Refusing symlink: {path}")
-    before = CONFIG.read_bytes()
-    if action == "remove" and any(
-        b"# BEGIN codex_extensions " + name in before
-        for name in (b"sessions", b"workflows", b"python-hooks")
+def managed_section(config: bytes, kind: str) -> bytes:
+    """Locate one complete block, including only the separator we inserted."""
+    begin = f"# BEGIN codex_extensions {kind}".encode()
+    end = f"# END codex_extensions {kind}".encode()
+    if begin not in config and end not in config:
+        if kind != "security" or HEADER not in config:
+            return b""
+    prefix = (b"\n\n" if kind == "security" else b"\n") + begin + b"\n"
+    start = config.find(prefix)
+    finish = config.find(end + b"\n")
+    if (
+        config.count(begin) != 1
+        or config.count(end) != 1
+        or start < 0
+        or finish <= start
+        or (kind == "security" and not config.startswith(HEADER))
     ):
-        raise SystemExit(
-            "Remove --workflows, --python-hooks and --sessions before --security."
-        )
-    settings = tomllib.loads(before.decode())
-    managed = managed_section(before)
-    assets = {
-        GUARD: (SOURCE / "guard.py").read_bytes(),
-        RULE: (SOURCE / "git.rules").read_bytes(),
-    }
-    if managed:
-        section, updated = managed
-        if any(
-            not path.is_file() or path.read_bytes() != data
-            for path, data in assets.items()
-        ):
-            raise SystemExit("Security assets differ. Review manually.")
-        if action == "install":
-            if section != updated:
-                replace_config(before, before.replace(section, updated, 1))
-                print("Added read-only daemon runtime access. Restart Codex.")
-                return
-            print("Already installed. Check /hooks in Codex.")
-            return
-        after = before[len(HEADER) :].replace(section, b"", 1)
-        replace_config(before, after)
-        for path in assets:
-            path.unlink()
-        print("Security profile and guard removed.")
-        return
-    if action == "remove":
-        if HEADER in before or b"BEGIN codex_extensions security" in before:
-            raise SystemExit("Managed configuration changed. Review manually.")
-        print("No managed security configuration found.")
-        return
-    if settings.keys() & {
-        "sandbox_mode",
-        "sandbox_workspace_write",
-        "default_permissions",
-        "permissions",
-        "hooks",
-    }:
-        raise SystemExit(
-            "Existing sandbox, permissions or hooks configuration. Review manually."
-        )
-    if any(
-        path.exists() or path.is_symlink() for path in (*assets, HOME / "hooks.json")
-    ):
-        raise SystemExit("Existing hook or managed asset. Review manually.")
-    if not all((HOME / name).is_dir() for name in ("plans", "status")):
-        raise SystemExit("Create plans and status directories first.")
-    RULE.parent.mkdir(exist_ok=True)
-    created = []
-    try:
-        for path, data in assets.items():
-            with path.open("xb") as stream:
-                created.append(path)
-                stream.write(data)
-        replace_config(before, HEADER + before + block())
-    except BaseException:
-        for path in created:
-            path.unlink()
-        raise
-    print("Installed. Restart Codex and review the guard with /hooks.")
+        raise SystemExit(f"Ambiguous {kind} settings. Review manually.")
+    return config[start : finish + len(end) + 1]
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] not in (["install"], ["remove"]):
-        raise SystemExit("Usage: manage.py install|remove")
-    main(sys.argv[1])
+SECURITY_END = b"# END codex_extensions security\n"
+
+
+def split_trust(section: bytes, installed: set[str]) -> tuple[bytes, bytes]:
+    """Codex may insert its own trust tables just before the security end marker."""
+    if b"[hooks.state]\n" not in section:
+        return section, b""
+    body, marker, tables = section.removesuffix(SECURITY_END).partition(
+        b"[hooks.state]\n"
+    )
+    base = body.rstrip(b"\n") + b"\n"
+    extra = body[len(base) :] + marker + tables
+    allowed = {f"{CONFIG}:pre_tool_use:0:0"}
+    if "python-hooks" in installed:
+        allowed.update(f"{CONFIG}:{e}:0:0" for e in ("post_tool_use", "stop"))
+    if "sessions" in installed:
+        allowed.update(f"{CONFIG}:{e}:0:0" for e in ("session_start", "session_end"))
+    state = tomllib.loads(extra.decode())
+    records = state["hooks"]["state"]
+    if state != {"hooks": {"state": records}} or not records.keys() <= allowed:
+        raise SystemExit("Unexpected hook trust entries. Review manually.")
+    remaining = tables
+    for key, record in records.items():
+        table = trust_table(key, record)
+        remaining = remaining.lstrip()
+        if not remaining.startswith(table):
+            raise SystemExit("Hook trust layout changed. Review manually.")
+        remaining = remaining[len(table) :]
+    if remaining.strip():
+        raise SystemExit("Hook trust layout changed. Review manually.")
+    return base + SECURITY_END, extra

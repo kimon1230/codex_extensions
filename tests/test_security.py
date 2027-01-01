@@ -142,6 +142,23 @@ class Security(unittest.TestCase):
         expected = installed.replace(end, state + end, 1)
         old = expected.replace(grant, b"", 1)
         self.config.write_bytes(old)
+        # A recorded install proves that the user removed a permission.
+        # Refuse the edit, including on a preview and on removal.
+        record = self.home / "codex-extensions/security.json"
+        original = record.read_bytes()
+        for script, args in (
+            ("install.sh", ["--upgrade", "--dry-run"]),
+            ("install.sh", ["--upgrade"]),
+            ("uninstall.sh", ["--security"]),
+        ):
+            attempt = subprocess.run(
+                [ROOT / script, *args], env=self.env, capture_output=True
+            )
+            self.assertNotEqual(attempt.returncode, 0)
+            self.assertEqual(self.config.read_bytes(), old)
+            self.assertEqual(record.read_bytes(), original)
+        # The actual legacy installer had no receipt.
+        record.unlink()
         self.manage()
         self.assertEqual(self.config.read_bytes(), expected)
         self.manage()

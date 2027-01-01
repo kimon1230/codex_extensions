@@ -11,7 +11,7 @@ The [global instructions](global/AGENTS.md) ask Codex to preserve your work, fol
 
 The Windows installer also includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these workflows separately. [Linux extras](#linux-extras) let you restrict file and network access, save progress between sessions, and run Python checks automatically.
 
-[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
+[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Updates](#updating) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
 ## Linux and macOS quick start
 
@@ -61,15 +61,19 @@ Both quick starts require Git and Codex. You can install the global instructions
 ```text
 ├── global/AGENTS.md             # Global coding and workflow instructions
 ├── install.sh                   # Linux and macOS instructions, optional Linux components
-├── install.ps1                  # Windows install and removal
-├── uninstall.sh                 # Remove a matching installation
+├── install.ps1                  # Windows installation and upgrades
+├── uninstall.sh                 # Linux and macOS removal
+├── uninstall.ps1                # Windows removal
 ├── security/
 │   ├── profile.toml             # personal-dev filesystem and network policy
 │   ├── git.rules                # Forbidden Git command prefixes
 │   ├── guard.py                 # PreToolUse shell and patch checks
 │   ├── python_hooks.py          # PostToolUse formatting and Stop tests
-│   ├── manage.py                # Security installation and config updates
-│   ├── sessions.py              # Session hook and skill installation
+│   ├── installer.py             # Linux component selection and upgrade checks
+│   ├── transaction.py           # Backups, writes and rollback
+│   ├── legacy.json              # Recognized files from older installations
+│   ├── manage.py                # Permission profile and hook trust checks
+│   ├── sessions.py              # Session hook configuration
 │   └── extensions.py            # Workflow and Python hook packages
 ├── skills/
 │   ├── save/                    # Checkpoints and session.py lifecycle helper
@@ -201,7 +205,9 @@ The helper derives the project name from the Git origin, falling back to the rep
 
 ## Installation
 
-Use the [Linux and macOS quick start](#linux-and-macos-quick-start) or the [Windows quick start](#windows-quick-start). Already cloned the repository? Run just the installer from its root. Both installers check for conflicts with existing [global instructions](https://developers.openai.com/codex/guides/agents-md/).
+Use the [Linux and macOS quick start](#linux-and-macos-quick-start) or the [Windows quick start](#windows-quick-start). Already cloned the repository? Run just the installer from its root. For an existing installation, follow [Updating](#updating).
+
+Preview changes with `./install.sh --dry-run` or `.\install.ps1 -WhatIf`. Both installers check for conflicts with existing [global instructions](https://developers.openai.com/codex/guides/agents-md/) when installing instructions. If you set `CODEX_HOME`, use an absolute path to a private directory. Use the physical path because the installers refuse redirected destinations.
 
 The security profile, session persistence, and Python hooks require Linux. For Python development on this repository, see the [Developer Guide](DEVELOPER.md#setup).
 
@@ -217,7 +223,7 @@ Run the disposable [sandbox check](DEVELOPER.md#sandbox-check) before changing y
 ./tests/test_sandbox.sh
 ```
 
-Close any sessions editing your configuration. Install from the checkout root as your regular user. If a step fails, earlier components stay installed. Check [Troubleshooting](#troubleshooting) before retrying.
+Close Codex and run the following from the checkout root as your regular user. This prepares the Codex home, links the instructions, then lets you choose extras. Press Enter to skip an option or `q` to cancel the selection. Previously installed components stay in place.
 
 ```bash
 (
@@ -229,11 +235,15 @@ Close any sessions editing your configuration. Install from the checkout root as
         touch "$codex_home/config.toml"
     fi
     ./install.sh
-    ./install.sh --security
-    ./install.sh --sessions
-    ./install.sh --workflows
-    ./install.sh --python-hooks
+    ./install.sh --interactive
 )
+```
+
+For a scripted installation, replace `./install.sh --interactive` with the flags you need. For example, preview all four components together and review the output before running the second command.
+
+```bash
+./install.sh --dry-run --security --sessions --workflows --python-hooks
+./install.sh --security --sessions --workflows --python-hooks
 ```
 
 Restart Codex, check `/status` for `personal-dev`, and inspect each command in `/hooks` before trusting it. Compare the entries with the [hook registration table](DEVELOPER.md#hook-registration). Start a new session after recording trust.
@@ -242,7 +252,7 @@ Restart Codex, check `/status` for `personal-dev`, and inspect each command in `
 
 ### Individual components
 
-**The default install changes only the instructions.** Run optional installers from the checkout root, one flag at a time.
+**The default install changes only the instructions.** You can combine optional flags in any order. The installer checks all selected components before writing. Include `--security` if you haven't already installed it. Run `./install.sh --help` for the full command list.
 
 | Option | Adds | Requires |
 | --- | --- | --- |
@@ -313,25 +323,44 @@ Nested Git repositories need their own entry and session root. The Python hooks 
 
 Remove a repository's line to disable its hooks. Run checks explicitly when you need verified results.
 
-### Upgrading
-
-The global instructions are linked. Optional components are **installed copies**. Skills live under `~/.agents/skills/` even with a custom `CODEX_HOME`. Each review skill gets a copy of the shared contract.
-
-Re-running an installer checks for an exact match. If it reports a conflict, compare the installed files and managed configuration with the version used to install them. Avoid overwriting local changes.
-
 ### Updating
 
-Changes to the linked instructions apply to future sessions. Before updating the checkout, [uninstall](#uninstalling) affected copies using the matching source version. Then update the checkout, reinstall components in dependency order, restart Codex, and review hook trust.
+**Close Codex, update the checkout, then upgrade the installed copies in place.** Use the same user account and Codex home. The installer leaves unselected components alone. On [Windows](#update-or-uninstall-on-windows) use `-Upgrade`. On [macOS](#macos-workflows) refresh any manually copied skills.
+
+Linked instructions on Linux and macOS apply to new sessions immediately. If you installed Linux extras, preview the upgrade, review the proposed changes, then apply it.
+
+```bash
+./install.sh --upgrade --dry-run
+./install.sh --upgrade
+```
+
+Only installed extras are upgraded. To update a single installed component, run its flag, for example `./install.sh --workflows`. That command also installs it if absent. Restart Codex and review `/hooks` when commands or hook code change. The installer clears affected approvals before replacing executable code.
+
+If you moved the checkout and left a broken instructions link, run these commands from the **new** checkout. Substitute the exact absolute path of the previous checkout. A live link or mismatched target stops the repair. The original link is saved in a unique `AGENTS.md.backup.*` directory in your Codex home.
+
+```bash
+./install.sh --dry-run --repair-link "/absolute/path/to/old/checkout"
+./install.sh --repair-link "/absolute/path/to/old/checkout"
+```
+
+### Backups and recovery
+
+The installers compare managed files with records from the last installation. They also recognize complete, unchanged copies from the two earlier workflow layouts. A local edit, missing file, or unrecognized managed configuration stops the operation. Save your edits separately, restore the affected files from a matching backup or their original installation, and preview again.
+
+Before replacing or removing managed files, the installer prints the backup location. Keep backups private. The Linux backup can contain your full `config.toml`.
+
+- **Linux** stores backups under `$CODEX_HOME/codex-extensions/backups/`. The `codex/` subtree mirrors the Codex home and `skills/` mirrors `~/.agents/skills/`. Each backup includes a `.gitignore` to help prevent accidental staging.
+- **Windows** stores backups under `codex_extensions\backups\` in the Codex home for instructions and in `%USERPROFILE%\.agents` for workflows. The folders share a run ID.
+
+If a write fails, the installer tries to roll back completed changes. After an interruption, keep Codex closed. Compare the listed changes with the matching backup, preserve newer edits and review any newly created files. Restore files and installation records together, then restore the configuration last. Preview again before restarting Codex. Backups remain after removal.
 
 ### Uninstalling
 
-For a full removal, run the applicable commands in this order. Remove dependent components before security.
+For a full removal, preview the Linux extras, remove them together, then remove the instructions link. For individual removals, keep security until its dependent components are gone.
 
 ```bash
-./uninstall.sh --python-hooks
-./uninstall.sh --workflows
-./uninstall.sh --sessions
-./uninstall.sh --security
+./uninstall.sh --dry-run --python-hooks --workflows --sessions --security
+./uninstall.sh --python-hooks --workflows --sessions --security
 ./uninstall.sh
 ```
 
@@ -353,13 +382,23 @@ The [PowerShell installer](install.ps1) copies instructions to `%USERPROFILE%\.c
 
 ### Update or uninstall on Windows
 
-Run this from the original checkout **before** updating it. It removes unchanged installed files, including the shared workflows. If you edited a file, the installer stops so you can preserve your changes.
+Close Codex, update the checkout and preview the changes in PowerShell. Review the output before applying the upgrade. Any component you haven't installed is skipped.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Uninstall
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Upgrade -WhatIf
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Upgrade
 ```
 
-To upgrade, update the checkout and rerun the [Windows installer](#windows-quick-start). Restart Codex after installation or removal.
+To uninstall, close Codex and preview the files [uninstall.ps1](uninstall.ps1) will remove. Run it again without `-WhatIf` to apply the changes. Both `.\uninstall.ps1` and `.\install.ps1 -Uninstall` check instructions and workflows by default. Removing shared workflows affects all Codex homes for the account.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\uninstall.ps1 -WhatIf
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\uninstall.ps1
+```
+
+Append `-Components Instructions` or `-Components Workflows` to limit installation, upgrade or removal to one group. For example, `.\uninstall.ps1 -Components Workflows -WhatIf` previews removal of just the workflows.
+
+See [Backups and recovery](#backups-and-recovery) for conflicts. Restart Codex and open a new chat after changes.
 
 ### Windows CLI in WSL2
 
@@ -371,7 +410,7 @@ If you run the CLI inside [WSL2](https://learn.microsoft.com/en-us/windows/wsl/i
 | --- | --- |
 | Installer refuses to replace `AGENTS.md` or finds an override | Review both files in the active Codex home. Merge the instructions you want into the active file. Keep a backup of your own changes. |
 | `Existing sandbox, permissions or hooks configuration` | The security installer stops on conflicting settings. Review the top-level sandbox, permissions, and hooks entries in `config.toml` and check for `hooks.json`. Preserve existing rules while reconciling them. |
-| `Unsafe directory` or `Review manually` | Check the reported path for ownership, group or other write access, and symlinks. For a changed installation, compare managed files with the original checkout before following the [update procedure](#updating). |
+| `Unsafe directory` or `Review manually` | Check the reported path for ownership, group or other write access, and symlinks. For a modified installation, see [Backups and recovery](#backups-and-recovery). |
 | Sandbox test warns about PATH aliases or fails to start | Run it from a regular Linux terminal with `codex` on `PATH`. A disposable home can trigger an alias warning. Require exit code zero and `Filesystem checks passed` before proceeding. |
 | Wrong profile, missing skills, or inactive hooks | Confirm the installer and client use the same account and Codex home. Restart, check `/status`, and review `/hooks`. Start a fresh session after trusting the expected commands. Windows desktop and the WSL CLI have [different defaults](#windows-cli-in-wsl2). |
 | Python checks do nothing | Verify the exact worktree root in [the project list](#python-hooks) and the tools in that project's `.venv/bin/`. Formatting requires a successful `apply_patch`. The Stop hook needs a dirty project with a manifest and test directory. |
