@@ -79,7 +79,7 @@ def backup(changes: dict[Path, Change]) -> None:
             stream.write(change.before)
 
 
-def apply(plan: dict[Path, Change], preview: bool) -> None:
+def apply(plan: dict[Path, Change], preview: bool, *, workflows_only: bool) -> None:
     changes = {p: c for p, c in plan.items() if c.before != c.after}
     if not changes:
         print("Already up to date. No changes needed.")
@@ -126,4 +126,7 @@ def apply(plan: dict[Path, Change], preview: bool) -> None:
                 if directory.is_dir() and not any(directory.iterdir()):
                     directory.rmdir()
         raise
-    print("Done. Restart Codex and review affected commands in /hooks.")
+    if workflows_only:
+        print("Done. Start a fresh Codex session.")
+    else:
+        print("Done. Restart Codex and review affected commands in /hooks.")

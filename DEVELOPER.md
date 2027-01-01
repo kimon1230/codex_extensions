@@ -21,7 +21,7 @@ python3 -m venv .venv
 .venv/bin/python -m pip check
 ```
 
-On macOS, use the Ruff and Black commands under [Testing](#testing) for static checks. In WSL2, run the Linux commands inside the distribution. The standard suite has been verified only on Linux.
+On macOS, use the Ruff and Black commands under [Testing](#testing) for static checks and the [focused Python hook checks](#python-hook-checks-on-macos) for portability testing. In WSL2, run the Linux commands inside the distribution. The standard suite has been verified only on Linux.
 
 ### Windows PowerShell
 
@@ -108,12 +108,40 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | [test_security.py](tests/test_security.py) | Guard decisions, permission configuration, and Git rules |
 | [test_sessions.py](tests/test_sessions.py) | Project identity, Git summaries, legacy observation IDs, installed hooks, checkpoints and recovery |
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
+| [test_python_hooks.py](tests/test_python_hooks.py) | Isolated POSIX handler, nested worktrees, skipped events, linked files, tool output and timeout cleanup |
 | [test_pre_commit.py](tests/test_pre_commit.py) | Staged scans, alternate indexes, error handling, and private output. Real scanner cases skip if Gitleaks is unavailable |
 | [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
 | [test_upgrade.py](tests/test_upgrade.py) | Linux previews, upgrades, legacy migration, retired files, backups, rollback, and hook trust |
-| [test_install.sh](tests/test_install.sh) | Global instructions link, relocation, selection, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery |
+| [test_install.sh](tests/test_install.sh) | Global instructions link, relocation, selection, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery and, on Linux, standalone workflow discovery |
 | [test_install.ps1](tests/test_install.ps1) | Windows component selection, migration, conflicts, backups, rollback, custom homes, and both removal commands |
+
+### Python hook checks on macOS
+
+Python hooks and their `--python-hooks` installer option are supported only on Linux. To evaluate the handler on a Mac, start with the [development environment](#linux-wsl2-and-macos), working `/usr/bin/git` and the Codex CLI on `PATH` for [test discovery](tests/conftest.py). Run just this module from the checkout root. It uses real Git worktrees, temporary tool stand-ins and synthetic events. It needs no sign-in, hook registration or security profile.
+
+```bash
+/usr/bin/git --version
+codex --version
+.venv/bin/python --version
+.venv/bin/python -m pytest -q tests/test_python_hooks.py
+```
+
+Record the OS, CLI and Python versions and whether the volume is case-sensitive. The test exercises a case variant of `.codex` only when both names resolve to the same directory. Stop on any failure, including an unexpected tool call or a descendant still holding its lock.
+
+**Optional native client check.** Run this separately with an authorized test account. If you cannot isolate the session or observe both events, leave client compatibility unverified.
+
+1. In a fresh subshell with `umask 077`, create a private temporary directory. Give it separate, empty `HOME` and `CODEX_HOME` directories and two sibling scratch repositories created with `git init`. Use absolute physical paths, including a space in one project name. Start with a clean environment and no inherited credentials or Git overrides. Keep your normal profile closed and untouched.
+2. Use only trusted fixtures. Give each worktree its own `.venv/bin` with Ruff, Black and pytest, a `pyproject.toml` and a `tests/test_marker.py` that writes a local marker. The Stop hook requires a real test directory. Copy the reviewed [handler](security/python_hooks.py) to the temporary Codex home. Beside it, create `python-projects.txt` containing just the first worktree's `pwd -P` output with a final newline.
+3. In the temporary `$CODEX_HOME/config.toml`, use the [Codex hook format](https://learn.chatgpt.com/docs/hooks) for the two [Python registrations and timeouts](#hook-registration). Match `^apply_patch$` for `PostToolUse` and omit the matcher for `Stop`. Generate the quoted `command` value for both with a trusted Python 3.11+ interpreter outside the projects.
+
+   ```bash
+   python3 -I -c 'import json, shlex, sys; print(json.dumps(shlex.join([sys.executable, "-I", sys.argv[1]])))' \
+       "$CODEX_HOME/python_hooks.py"
+   ```
+
+4. Check `/status` and inspect both commands in `/hooks` before deciding whether to trust them. Use a fresh session in each worktree. Make a successful `apply_patch` edit with an unused import and uneven spacing. Verify both events in the client, Ruff and Black changes and the pytest marker only in the listed worktree. Check an intentional test failure gives an advisory without test output. Keep only sanitized observations.
+5. Close both test sessions, remove the two temporary registrations and confirm the tools no longer run on a new edit after clearing the marker. Sign out of the test account, exit the subshell and discard only the verified disposable directory. Confirm the original profile and checkout are unchanged.
 
 ### PowerShell installer test
 
@@ -195,7 +223,9 @@ The helper derives a project name from the origin, Git root, or working director
 
 [uninstall.ps1](uninstall.ps1) forwards `-Components` and common PowerShell parameters such as `-WhatIf` and `-Confirm` to `install.ps1 -Uninstall`. Keep confirmation, ownership checks, backups and rollback in the installer so both commands behave identically.
 
-[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the instructions link directly on Linux and macOS. Keep this path portable and Python-free. Linux extras share a transaction for each invocation. Each component owns one marked section of `$CODEX_HOME/config.toml` and one record under `$CODEX_HOME/codex-extensions/`.
+[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the instructions link directly on Linux and macOS. Keep this path portable and Python-free. Linux extras share a transaction for each invocation. Each component has a record under `$CODEX_HOME/codex-extensions/`. With managed security each component also owns a marked section of `$CODEX_HOME/config.toml`.
+
+Standalone workflows use the digest of an empty section in the same record format. The installer verifies the record against the original configuration path and the files at known destinations before updating or removing them. A missing record without a marked section gives no proof of ownership. Selecting `--security --workflows` together adds the read grants and updates the record in one transaction. See [recovery](README.md#backups-and-recovery) for interrupted installations.
 
 | Module | Responsibilities |
 | --- | --- |

@@ -24,6 +24,11 @@ from manage import (
 from transaction import SKILLS, STATE, Change, apply, read
 
 COMPONENTS = ("security", "sessions", "workflows", "python-hooks")
+WORKFLOW_CONVERSION = "./install.sh --dry-run --security --workflows"
+WORKFLOW_RECOVERY = (
+    "Check the original Codex home (CODEX_HOME). "
+    "Review manually. See Backups and recovery in README.md."
+)
 EVENTS = {
     "security": {"PreToolUse": "pre_tool_use"},
     "sessions": {"SessionStart": "session_start", "SessionEnd": "session_end"},
@@ -92,6 +97,16 @@ def verify(
         saved = json.loads(record)
         hashes = saved.get("files") if isinstance(saved, dict) else None
         if isinstance(hashes, dict):
+            recorded_config = saved.get("config")
+            if (
+                kind == "workflows"
+                and isinstance(recorded_config, str)
+                and recorded_config != str(CONFIG)
+            ):
+                raise SystemExit(
+                    "The workflow record points to a different config.toml path. "
+                    f"{WORKFLOW_RECOVERY}"
+                )
             for path in sources:
                 actual = digest(installed[path]) if path in installed else None
                 if actual != hashes.get(str(path)):
@@ -124,14 +139,15 @@ def check_new(kind: str, folders: set[Path], config: bytes) -> None:
         if not all((HOME / name).is_dir() for name in ("plans", "status")):
             raise SystemExit("Create plans and status directories first.")
         return
-    entries = settings.get("hooks", {})
-    if not isinstance(entries, dict) or set(EVENTS[kind]) & entries.keys():
-        raise SystemExit(f"Existing {kind} hooks. Review manually.")
-    state = entries.get("state", {})
-    if not isinstance(state, dict) or any(
-        f"{CONFIG}:{event}:0:0" in state for event in EVENTS[kind].values()
-    ):
-        raise SystemExit(f"Existing {kind} trust. Review manually.")
+    if EVENTS[kind]:
+        entries = settings.get("hooks", {})
+        if not isinstance(entries, dict) or set(EVENTS[kind]) & entries.keys():
+            raise SystemExit(f"Existing {kind} hooks. Review manually.")
+        state = entries.get("state", {})
+        if not isinstance(state, dict) or any(
+            f"{CONFIG}:{event}:0:0" in state for event in EVENTS[kind].values()
+        ):
+            raise SystemExit(f"Existing {kind} trust. Review manually.")
     for folder in folders:
         if folder.exists() and (
             kind != "python-hooks"
@@ -150,9 +166,13 @@ def component(
     current = manage.managed_section(config, kind)
     record_path = STATE / f"{kind}.json"
     record = read(record_path)
-    if not current and record is not None:
+    if (
+        not current
+        and record is not None
+        and (kind != "workflows" or "security" in installed)
+    ):
         raise SystemExit(f"Missing {kind} configuration. Review manually.")
-    if remove and not current:
+    if remove and not current and kind != "workflows":
         return config
     sources, desired = package(kind)
     folders = {p.parent for p in sources}
@@ -163,12 +183,22 @@ def component(
         raise SystemExit("Refusing redirected plans or status directory.")
     wanted = {p: src.read_bytes() for p, src in sources.items()}
     previous = {p: data for p in sources if (data := read(p)) is not None}
+    if kind == "workflows":
+        if not current and record is None:
+            if previous:
+                raise SystemExit(f"Unverified workflow files. {WORKFLOW_RECOVERY}")
+            if remove:
+                return config
+        # A standalone receipt binds the same fixed files to an empty section.
+        # Security is processed first, including on explicit conversion.
+        if not current and not manage.managed_section(config, "security"):
+            desired = b""
     old, trust = (
         manage.split_trust(current, installed)
         if kind == "security" and current
         else (current, b"")
     )
-    if current:
+    if current or record is not None:
         if kind == "workflows" and record != receipt(previous, old):
             for relative in extensions.KNOWN_REFERENCES:
                 path = SKILLS / relative
@@ -190,7 +220,7 @@ def component(
     replacement = desired
     if trust:
         replacement = desired.removesuffix(SECURITY_END) + trust + SECURITY_END
-    if remove:
+    if remove and current:
         left, _, right = config.partition(current)
         # An adjacent table must not become part of a preceding line comment.
         if left and right and not left.endswith(b"\n") and not right.startswith(b"\n"):
@@ -200,7 +230,7 @@ def component(
             config = config.removeprefix(HEADER)
     elif current:
         config = config.replace(current, replacement, 1)
-    else:
+    elif not remove:
         config = (HEADER if kind == "security" else b"") + config + replacement
 
     if current and EVENTS[kind]:
@@ -223,6 +253,51 @@ def component(
     return config
 
 
+def select_components(
+    config: bytes, options: set[str], remove: bool
+) -> tuple[set[str], set[str]]:
+    """Select installed extras without mistaking a lost grant for standalone use."""
+    upgrade = options == {"--upgrade"}
+    installed = {k for k in COMPONENTS if manage.managed_section(config, k)}
+    requires_security = {"sessions", "python-hooks"}
+    if "workflows" in installed:
+        requires_security.add("workflows")
+        if "security" not in installed:
+            raise SystemExit(
+                "Missing security configuration for workflows. Review manually."
+            )
+    elif upgrade or "--security" in options or "--workflows" in options:
+        # Selection is provisional. component() must verify the full receipt.
+        if read(STATE / "workflows.json") is not None:
+            installed.add("workflows")
+    selected = installed if upgrade else {s.removeprefix("--") for s in options}
+    if upgrade:
+        for kind in set(COMPONENTS) - installed:
+            if read(STATE / f"{kind}.json") is not None:
+                raise SystemExit(f"Missing {kind} configuration. Review manually.")
+    elif "security" not in installed and "workflows" in selected:
+        if read(STATE / "security.json") is not None:
+            raise SystemExit("Missing security configuration. Review manually.")
+    if (
+        not remove
+        and "security" in selected - installed
+        and "workflows" in installed - selected
+    ):
+        raise SystemExit(
+            "To add security to standalone workflows, select both together. "
+            f"Preview with {WORKFLOW_CONVERSION}."
+        )
+    remaining = installed - selected if remove else installed | selected
+    if "security" not in remaining and remaining & requires_security:
+        if remove:
+            raise SystemExit("Remove dependent components before --security.")
+        raise SystemExit(
+            "Sessions and Python hooks require --security. "
+            f"If you already use standalone workflows, preview with {WORKFLOW_CONVERSION}."
+        )
+    return installed, selected
+
+
 def run(action: str, flags: list[str]) -> None:
     remove = action == "remove"
     preview = "--dry-run" in flags
@@ -235,31 +310,22 @@ def run(action: str, flags: list[str]) -> None:
     ):
         raise SystemExit("Invalid options. See ./install.sh --help.")
     before = read(CONFIG)
-    if before is None:
+    after = before or b""
+    tomllib.loads(after.decode())
+    installed, selected = select_components(after, options, remove)
+    if not selected:
+        print("No managed extras found in this Codex home. No changes needed.")
+        return
+    if before is None and selected - {"workflows"}:
         raise SystemExit(f"Create {CONFIG} first. See README.md under Linux extras.")
-    tomllib.loads(before.decode())
-    installed = {k for k in COMPONENTS if manage.managed_section(before, k)}
-    selected = installed if upgrade else {s.removeprefix("--") for s in options}
-    if upgrade:
-        for kind in set(COMPONENTS) - installed:
-            if read(STATE / f"{kind}.json") is not None:
-                raise SystemExit(f"Missing {kind} configuration. Review manually.")
-    remaining = installed - selected if remove else installed | selected
-    if remaining and "security" not in remaining:
-        raise SystemExit(
-            "Remove dependent components before --security."
-            if remove
-            else "Include --security or install it first."
-        )
     plan: dict[Path, Change] = {}
-    after = before
     for kind in COMPONENTS:
         if kind in selected:
             print(f"Checking {kind}")
             after = component(kind, after, installed, remove, plan)
     tomllib.loads(after.decode())
-    plan[CONFIG] = Change(before, after)
-    apply(plan, preview)
+    plan[CONFIG] = Change(before, after if before is not None else None)
+    apply(plan, preview, workflows_only=selected == {"workflows"})
     if remove and not preview:
         for folder in {p.parent for p, c in plan.items() if c.before is not None}:
             if (folder.parent == SKILLS or folder == HOME / "python-hooks") and not any(
@@ -272,6 +338,8 @@ def main() -> None:
     if not HOME.is_absolute() or HOME.resolve() != HOME:
         raise SystemExit("Use an absolute, non-redirected CODEX_HOME.")
     check_directories(STATE)
+    if not HOME.is_dir():
+        raise SystemExit(f"Create a private Codex home at {HOME} first. See README.md.")
     # A directory lock leaves no lock file behind, even on a failed preview.
     lock = os.open(HOME, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:

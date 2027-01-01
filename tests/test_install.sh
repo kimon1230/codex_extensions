@@ -23,6 +23,7 @@ expect_failure() {
 install_help=$("$root/install.sh" --help)
 remove_help=$("$root/uninstall.sh" -h)
 [[ "$install_help" == *--repair-link* && "$install_help" == *--interactive* && "$install_help" == *--upgrade* ]]
+[[ "$install_help" == *'--workflows'*'Works without --security'* ]]
 [[ "$remove_help" == *--dry-run* && "$remove_help" == *--security* ]]
 expect_failure 'Unknown option' "$root/install.sh" --bad-option
 expect_failure 'Unknown option' "$root/uninstall.sh" --upgrade
@@ -48,6 +49,10 @@ if [[ $(uname -s) == Linux && -x /usr/bin/python3 ]]; then
     cancelled=$(printf 'y\ny\nn\nn\n\n' | "$root/install.sh" --interactive 2>&1)
     [[ "$cancelled" == *'disables sandbox network access'* && "$cancelled" == *'permissions'* ]]
     [[ "$cancelled" == *'--security --sessions'* && "$cancelled" == *'Cancelled'* ]]
+    cancelled=$(printf 'n\nn\ny\nn\nn\n' | "$root/install.sh" --interactive 2>&1)
+    [[ "$cancelled" == *'Only sessions and Python hooks require security.'* ]]
+    [[ "$cancelled" == *'Selected Linux extras --workflows'*'Cancelled'* ]]
+    [[ ! -e "$HOME/.agents" ]]
 fi
 
 "$root/install.sh" --dry-run
@@ -144,6 +149,25 @@ if command -v codex >/dev/null && command -v jq >/dev/null; then
     jq -e --rawfile doc "$target" \
         '[.. | strings | select(contains($doc | rtrimstr("\n")))] | length == 1' prompt.json
     printf 'Verified full Codex instruction discovery\n'
+    if [[ $(uname -s) == Linux && -x /usr/bin/python3 ]]; then
+        (
+            umask 077
+            export HOME="$tmp/skills only" CODEX_HOME="$tmp/workflows"
+            mkdir -p "$HOME" "$CODEX_HOME"
+            printf 'sandbox_mode = "workspace-write"\n' > "$CODEX_HOME/config.toml"
+            "$root/install.sh" --workflows
+            codex debug prompt-input > skills.json
+            # The CLI may abbreviate a skill path using a shared root alias.
+            jq -e --arg dir "$HOME/.agents/skills" \
+                'any(.. | strings; contains($dir))' skills.json >/dev/null
+            for name in critical-review code-review security-audit implement-batch; do
+                jq -e --arg file "/$name/SKILL.md" \
+                    'any(.. | strings; contains($file))' skills.json >/dev/null
+            done
+            [[ $(cat "$CODEX_HOME/config.toml") == 'sandbox_mode = "workspace-write"' ]]
+            printf 'Verified standalone workflow discovery\n'
+        )
+    fi
 else
     printf 'Skipping prompt verification (requires codex and jq)\n'
 fi

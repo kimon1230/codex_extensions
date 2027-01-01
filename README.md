@@ -11,13 +11,13 @@ Codex Extensions gives OpenAI Codex an opinionated workflow for planning, implem
 
 Install the [global instructions](global/AGENTS.md) once for your user account. They ask Codex to preserve your work, follow each project's conventions, plan substantial changes, and report which checks passed, failed, or were skipped. You keep control of commits and pushes.
 
-The Windows installer includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these skills separately.
+The Windows installer includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. You can install just these skills on [Linux](#linux-workflows) and [macOS](#macos-workflows).
 
 [Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Using the skills](#skills) · [Updates](#updating) · [Changelog](CHANGELOG.md) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
 ## Linux and macOS quick start
 
-With Git and Codex installed, run these commands in Terminal as your regular user. You don't need Python for this step.
+With Git and Codex installed, run these commands in Terminal as your regular user. You can link the global instructions without Python. For just the four skills on Linux, stop after `cd codex_extensions` and follow [Linux workflows](#linux-workflows).
 
 ```bash
 git clone https://github.com/kimon1230/codex_extensions.git
@@ -55,7 +55,7 @@ Both quick starts require Git and Codex. You can install the global instructions
 
 [![Linux extras and development require Python 3.11 or later](https://img.shields.io/badge/Linux%20extras%20and%20development-Python%203.11%2B-3776AB?logo=python&logoColor=white)](DEVELOPER.md#setup)
 
-- **[Linux extras](#linux-extras)** use the system interpreter. Check that `/usr/bin/python3 --version` reports 3.11 or later. Activating a virtual environment won't change which interpreter the installer uses.
+- **[Linux extras](#linux-extras)**, including [standalone workflows](#linux-workflows), use the system interpreter. Check that `/usr/bin/python3 --version` reports 3.11 or later. Activating a virtual environment won't change which interpreter the installer uses.
 - **[Development](DEVELOPER.md#setup)** uses a project virtual environment with Python 3.11 or later. The compatibility table lists the version used for testing.
 
 ## Structure
@@ -113,7 +113,7 @@ In the Codex CLI, use [`/skills`](https://learn.chatgpt.com/docs/developer-comma
 The [Windows quick start](#windows-quick-start) includes the four review and implementation skills. The Linux and macOS quick start installs global instructions only.
 
 - On [macOS](#macos-workflows), copy the four skills manually.
-- On [Linux](#linux-extras), choose `--workflows` for the four skills and `--sessions` for `$save`. Both options require the [security profile](#security), which disables sandbox network access by default.
+- On [Linux](#linux-workflows), install the four skills with `--workflows` alone. For `$save`, add [sessions](#sessions-and-workflows) and the [security profile](#security), which disables sandbox network access by default.
 - If a skill is missing after installation, [check the active account and Codex home](#troubleshooting).
 
 ### Choosing a skill
@@ -285,7 +285,28 @@ The security profile, session persistence, and Python hooks require Linux. For P
 
 ## Linux
 
+### Linux workflows
+
+Without the [security profile](#security), `--workflows` installs the four Markdown skills in `~/.agents/skills/` and leaves Codex settings unchanged. You can skip the global instructions, `plans/`, `status/` and `config.toml`. An existing `config.toml` must be a regular file you own and contain valid TOML.
+
+Close Codex. From the checkout root, use Bash, GNU coreutils and [system Python 3.11+](#prerequisites). Your Codex home must be a [private directory you own](#linux-directory-permissions) with an absolute path free of symlinks. If it's missing, create it with `(umask 077 && mkdir -p -- "${CODEX_HOME:-$HOME/.codex}")`.
+
+Preview the files, review the list, then install.
+
+```bash
+./install.sh --dry-run --workflows
+./install.sh --workflows
+```
+
+You can also select only workflows in `./install.sh --interactive`. If [security](#security) is already installed, the installer adds read access to the four skill directories for `personal-dev`.
+
+Start a new session and check `/skills`. For plan review or implementation, name a plan Codex can read. Current permissions must allow Codex to read each review skill's adjacent `contract.md` and applicable references. If missing access or unavailable reviewers prevent required checks, [coverage is incomplete](#reading-the-result).
+
+Standalone workflows grant no write access and don't save checkpoints automatically. If Codex can't save a plan or checkpoint, ask for the unsaved text in chat. Keep it out of the repository.
+
 ### Linux extras
+
+For the four skills alone, follow [Linux workflows](#linux-workflows).
 
 To install all components, use a regular Bash terminal outside Codex. You need GNU coreutils, Git, `codex` on your `PATH`, and Python 3.11+ at `/usr/bin/python3`. Review the [security profile](#security) first. It becomes the default and disables sandbox network access.
 
@@ -324,13 +345,13 @@ Restart Codex, check `/status` for `personal-dev`, and inspect each command in `
 
 ### Individual components
 
-**The default install changes only the instructions.** You can combine optional flags in any order. The installer checks all selected components before writing. Include `--security` if you haven't already installed it. Run `./install.sh --help` for the full command list.
+**The default install changes only the instructions.** You can combine optional flags in any order. The installer checks all selected components before writing. Sessions and Python hooks require security installed previously or in the same command. Run `./install.sh --help` for the full command list.
 
 | Option | Adds | Requires |
 | --- | --- | --- |
 | [`--security`](#security) | Default permission profile, Git rules, and guard | Git, Codex CLI, system Python 3.11+ |
 | [`--sessions`](#sessions-and-workflows) | Lifecycle hooks and `$save` | Security |
-| [`--workflows`](#sessions-and-workflows) | Review and implementation skills | Security, plus sessions for checkpoints |
+| [`--workflows`](#linux-workflows) | Review and implementation skills | Private Codex home and system Python 3.11+ |
 | [`--python-hooks`](#python-hooks) | Formatting and tests | Security and a trusted project |
 
 ### Security
@@ -353,6 +374,10 @@ The optional installers check that installation directories belong to your user 
 
 Run the disposable sandbox check from a normal terminal, outside a Codex sandbox. It uses synthetic files and a temporary Codex home. It checks workspace writes, access to plans and status, denied reads, a symlink, and writes outside the workspace.
 
+**Already using standalone workflows?** After the setup above, run `./tests/test_sandbox.sh` first. Once it passes, preview with `./install.sh --dry-run --security --workflows` and apply with `./install.sh --security --workflows`. Select both together so the profile includes the skill directories.
+
+For security alone, run the check and install in sequence.
+
 ```bash
 ./tests/test_sandbox.sh && ./install.sh --security
 ```
@@ -371,11 +396,7 @@ Restart Codex and review `SessionStart` and `SessionEnd` in `/hooks`. Both invok
 
 For an existing installation, follow the [upgrade steps](#updating) and review both hooks again. The updated helper accepts older pending observations. Before downgrading, use `$save` to review any pending summaries with categories. If an older helper refuses them, switch back to the updated helper and complete the review there.
 
-```bash
-./install.sh --workflows
-```
-
-Restart Codex and try a [skill](#skills) with a specific scope.
+To add the four review and implementation skills, follow [Linux workflows](#linux-workflows).
 
 ### Python hooks
 
@@ -408,7 +429,9 @@ Linked instructions on Linux and macOS apply to new sessions immediately. If you
 ./install.sh --upgrade
 ```
 
-Only installed extras are upgraded. To update a single installed component, run its flag, for example `./install.sh --workflows`. That command also installs it if absent. Restart Codex and review `/hooks` when commands or hook code change. The installer clears affected approvals before replacing executable code.
+An upgrade refreshes installed extras, including standalone workflows. All Codex homes for your account share `~/.agents/skills/`. Use the original `CODEX_HOME` for updates and removal because it holds the installation record. If that home has no managed extras, `--upgrade` reports this and leaves shared skills alone.
+
+To refresh a single component, run its flag, for example `./install.sh --workflows` for the four skills. That command also installs them if absent. Restart Codex and review `/hooks` when commands or hook code change. The installer clears affected approvals before replacing executable code.
 
 If you moved the checkout and left a broken instructions link, run these commands from the **new** checkout. Substitute the exact absolute path of the previous checkout. A live link or mismatched target stops the repair. The original link is saved in a unique `AGENTS.md.backup.*` directory in your Codex home.
 
@@ -426,11 +449,20 @@ Before replacing or removing managed files, the installer prints the backup loca
 - **Linux** stores backups under `$CODEX_HOME/codex-extensions/backups/`. The `codex/` subtree mirrors the Codex home and `skills/` mirrors `~/.agents/skills/`. Each backup includes a `.gitignore` to help prevent accidental staging.
 - **Windows** stores backups under `codex_extensions\backups\` in the Codex home for instructions and in `%USERPROFILE%\.agents` for workflows. The folders share a run ID.
 
+**Unverified Linux workflows without a backup.** The installer refuses to adopt, overwrite or remove unverified skills. Check the original `CODEX_HOME` and verify who owns the files and which installation manages them. Leave installation records intact. If the copies are orphaned, move those skill directories with all edits to a private location where Codex won't discover them. Preview a [fresh install](#linux-workflows) and retry after checking the file list.
+
 If a write fails, the installer tries to roll back completed changes. After an interruption, keep Codex closed. Compare the listed changes with the matching backup, preserve newer edits and review any newly created files. Restore files and installation records together, then restore the configuration last. Preview again before restarting Codex. Backups remain after removal.
 
 ### Uninstalling
 
-For a full removal, preview the Linux extras, remove them together, then remove the instructions link. For individual removals, keep security until its dependent components are gone.
+Close Codex. To remove just the workflows, use the original `CODEX_HOME`. Removal affects every Codex home sharing those skills. You can repeat the command safely. Before downgrading, remove standalone workflows with the current installer.
+
+```bash
+./uninstall.sh --dry-run --workflows
+./uninstall.sh --workflows
+```
+
+To switch from the security profile to [standalone workflows](#linux-workflows), remove security and all its installed dependents together, then reinstall just the workflows. For a full removal, also remove the instructions link with the final command.
 
 ```bash
 ./uninstall.sh --dry-run --python-hooks --workflows --sessions --security
@@ -485,6 +517,7 @@ If you run the CLI inside [WSL2](https://learn.microsoft.com/en-us/windows/wsl/i
 | Installer refuses to replace `AGENTS.md` or finds an override | Review both files in the active Codex home. Merge the instructions you want into the active file. Keep a backup of your own changes. |
 | `Existing sandbox, permissions or hooks configuration` | The security installer stops on conflicting settings. Review the top-level sandbox, permissions, and hooks entries in `config.toml` and check for `hooks.json`. Preserve existing rules while reconciling them. |
 | `Unsafe directory` | Follow the [Linux permission checks](#linux-directory-permissions) below. |
+| `Unverified workflow files` or unexpected `No managed extras` | Check the original `CODEX_HOME` and follow [Backups and recovery](#backups-and-recovery) before retrying. |
 | `Review manually` after editing an installed file | Preserve your changes and see [Backups and recovery](#backups-and-recovery). |
 | Sandbox test warns about PATH aliases or fails to start | Run it from a regular Linux terminal with `codex` on `PATH`. A disposable home can trigger an alias warning. Require exit code zero and `Filesystem checks passed` before proceeding. |
 | Wrong profile, missing skills, or inactive hooks | Confirm the installer and client use the same account and Codex home. Restart, check `/status`, and review `/hooks`. Start a fresh session after trusting the expected commands. Windows desktop and the WSL CLI have [different defaults](#windows-cli-in-wsl2). |

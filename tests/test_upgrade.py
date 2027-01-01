@@ -28,6 +28,7 @@ class Installation:
         self.home = base / "user home"
         self.codex = self.home / "custom codex"
         self.config = self.codex / "config.toml"
+        self.workflows = self.codex / "codex-extensions/workflows.json"
         self.skills = self.home / ".agents/skills"
         self.hook = self.codex / "python-hooks/python_hooks.py"
         for pattern in (
@@ -100,6 +101,32 @@ class Installation:
         key = b"[permissions.personal-dev.network]"
         assert old.count(key) == 1
         profile.write_bytes(old.replace(key, b'"**/private-data" = "deny"\n\n' + key))
+
+    def workflow_files(self) -> dict[Path, bytes]:
+        source = self.checkout / "skills"
+        reviews = ("critical-review", "code-review", "security-audit")
+        files = {
+            self.skills / name / path.name: path.read_bytes()
+            for name in (*reviews, "implement-batch")
+            for path in (source / name).glob("*.md")
+        }
+        for name in reviews:
+            files[self.skills / name / "contract.md"] = (
+                source / "review-output-contract.md"
+            ).read_bytes()
+        assert len(files) == 10
+        return files
+
+    def backup_folder(self, report: str) -> Path:
+        (folder,) = (
+            Path(line.removeprefix("Backup: "))
+            for line in report.splitlines()
+            if line.startswith("Backup: ")
+        )
+        assert folder.parent == self.codex / "codex-extensions/backups"
+        for path in (folder, *folder.rglob("*")):
+            assert path.stat().st_mode & 0o077 == 0
+        return folder
 
 
 @pytest.fixture
@@ -212,16 +239,12 @@ def test_upgrade_after_checkout_update(site: Installation) -> None:
         == (site.checkout / "security/python_hooks.py").read_bytes()
     )
     contract = (site.checkout / "skills/review-output-contract.md").read_bytes()
+    backup = site.backup_folder(report)
+    assert (backup / "codex/config.toml").read_bytes() == before
+    assert (backup / "codex/python-hooks/python_hooks.py").read_bytes() == old_hook
     for skill in ("critical-review", "code-review", "security-audit"):
         assert (site.skills / skill / "contract.md").read_bytes() == contract
-    backups = site.codex / "codex-extensions/backups"
-    assert str(backups) in report
-    copies = set()
-    for path in backups.rglob("*"):
-        assert path.stat().st_mode & 0o077 == 0
-        if path.is_file():
-            copies.add(path.read_bytes())
-    assert {before, old_hook, old_contract} <= copies
+        assert (backup / "skills" / skill / "contract.md").read_bytes() == old_contract
     upgraded = site.snapshot()
     site.run("--upgrade")
     assert site.snapshot() == upgraded
@@ -253,6 +276,229 @@ def test_upgrade_only_installed_packages(site: Installation) -> None:
     assert not (site.skills / "save").exists()
     assert set(tomllib.loads(site.config.read_text())["hooks"]) == {"PreToolUse"}
     site.run("--security", remove=True, ok=False)
+
+
+@pytest.mark.parametrize("personal", [False, True])
+def test_standalone_workflow_lifecycle(site: Installation, personal: bool) -> None:
+    for name in ("plans", "status"):
+        (site.codex / name).rmdir()
+    if personal:
+        event = json.dumps(f"{site.config}:stop:0:0")
+        site.config.write_text(
+            'sandbox_mode = "workspace-write"\n[[hooks.Stop]]\n[[hooks.Stop.hooks]]\n'
+            'type = "command"\ncommand = "true"\n'
+            f'[hooks.state.{event}]\ntrusted_hash = "mine"\n'
+        )
+        (site.codex / "hooks.json").write_text('{"hooks": {}}')
+        (site.codex / "AGENTS.md").write_text("Personal instructions")
+    else:
+        site.config.unlink()
+
+    def settings() -> dict[Path, tuple[int, int, bytes | Path | None]]:
+        return {
+            p: info
+            for p, info in site.snapshot().items()
+            if p.parent == site.codex and p != site.workflows.parent
+        }
+
+    def check_install() -> None:
+        assert settings() == original
+        files = site.workflow_files()
+        assert {
+            p: p.read_bytes() for p in site.skills.rglob("*") if p.is_file()
+        } == files
+        assert json.loads(site.workflows.read_bytes()) == {
+            "version": 1,
+            "config": str(site.config),
+            "section": hashlib.sha256(b"").hexdigest(),
+            "files": {
+                str(p): hashlib.sha256(data).hexdigest() for p, data in files.items()
+            },
+        }
+
+    def check_backup(report: str, record: bytes, files: dict[Path, bytes]) -> None:
+        backup = site.backup_folder(report)
+        assert (backup / "codex/codex-extensions/workflows.json").read_bytes() == record
+        for path, data in files.items():
+            copy = backup / "skills" / path.relative_to(site.skills)
+            assert copy.read_bytes() == data
+
+    original = settings()
+    preview = site.run("--dry-run", "--workflows")
+    for path in (*site.workflow_files(), site.workflows):
+        assert str(path) in preview
+    assert str(site.config) not in preview
+    if personal:
+        report = site.run("--interactive", answers="n\nn\ny\nn\ny\n")
+    else:
+        report = site.run("--workflows")
+    assert "fresh Codex session" in report and "/hooks" not in report
+    check_install()
+    installed = site.snapshot()
+    site.run("--workflows")
+    assert site.snapshot() == installed
+
+    contract = site.checkout / "skills/review-output-contract.md"
+    for flag in ("--workflows", "--upgrade"):
+        record = site.workflows.read_bytes()
+        contracts = {
+            p: data
+            for p, data in site.workflow_files().items()
+            if p.name == "contract.md"
+        }
+        contract.write_bytes(contract.read_bytes() + b"\nUpdated contract\n")
+        site.run(flag, "--dry-run")
+        check_backup(site.run(flag), record, contracts)
+        check_install()
+
+    site.run("--workflows", "--dry-run", remove=True)
+    record = site.workflows.read_bytes()
+    files = site.workflow_files()
+    check_backup(site.run("--workflows", remove=True), record, files)
+    site.run("--workflows", remove=True)
+    assert settings() == original
+    assert not site.workflows.exists() and not any(site.skills.iterdir())
+
+
+def test_workflows_require_safe_home_and_valid_settings(site: Installation) -> None:
+    site.config.write_text("[broken")
+    site.run("--workflows", ok=False)
+    site.config.unlink()
+    site.run("--security", "--workflows", ok=False)
+    site.codex = site.home / "missing codex"
+    assert "Create" in site.run("--workflows", ok=False)
+
+
+@pytest.mark.parametrize("partial", [False, True])
+def test_unrecorded_workflow_recovery(site: Installation, partial: bool) -> None:
+    site.skills.parent.mkdir(mode=0o700)
+    site.skills.mkdir(mode=0o700)
+    files = site.workflow_files()
+    if partial:
+        reference = site.skills / "security-audit/web.md"
+        files = {reference: files[reference]}
+    other = site.skills / "personal/SKILL.md"
+    for path, data in {**files, other: b"personal skill"}.items():
+        path.parent.mkdir(mode=0o700, exist_ok=True)
+        path.write_bytes(data)
+    before = site.snapshot()
+    for remove in (False, True):
+        for flags in (("--dry-run", "--workflows"), ("--workflows",)):
+            report = site.run(*flags, remove=remove, ok=False)
+            assert "original Codex home" in report
+    assert "No managed extras" in site.run("--upgrade")
+    assert site.snapshot() == before
+
+    # Manually move the unverified copies outside skill discovery.
+    saved = site.home / "private copies"
+    saved.mkdir(mode=0o700)
+    for folder in {path.parent for path in files}:
+        folder.rename(saved / folder.name)
+    site.run("--workflows", "--dry-run")
+    site.run("--workflows")
+    notes = site.skills / "code-review/notes.md"
+    notes.write_bytes(b"personal notes")
+    site.run("--workflows", remove=True)
+    removed = site.snapshot()
+    site.run("--workflows", remove=True)
+    assert site.snapshot() == removed
+    assert notes.read_bytes() == b"personal notes"
+    assert site.snapshot()[other] == before[other]
+    for path, data in files.items():
+        assert (saved / path.relative_to(site.skills)).read_bytes() == data
+        assert not path.exists()
+
+
+def test_upgrade_ignores_workflows_managed_by_another_home(site: Installation) -> None:
+    site.run("--security")
+    security_home = site.codex
+    site.codex = site.home / "another codex"
+    site.codex.mkdir(mode=0o700)
+    site.run("--workflows")
+    (site.skills / "code-review").chmod(0o775)
+    before = site.snapshot()
+    site.codex = security_home
+    site.update_checkout()
+    site.run("--upgrade")
+    assert b"**/private-data" in site.config.read_bytes()
+    after = site.snapshot()
+    for path in before:
+        if not path.is_relative_to(site.codex):
+            assert after[path] == before[path]
+
+
+def test_standalone_workflow_conversion(site: Installation) -> None:
+    site.run("--workflows")
+    assert "--dry-run --security --workflows" in site.run("--security", ok=False)
+    for flag in ("--sessions", "--python-hooks"):
+        assert "--dry-run --security --workflows" in site.run(flag, ok=False)
+        assert "--security" in site.run("--workflows", flag, ok=False)
+    site.config.write_bytes(b'sandbox_mode = "read-only"\n')
+    assert "sandbox" in site.run("--security", "--workflows", ok=False)
+    site.config.write_bytes(ORIGINAL)
+    site.run("--security", "--workflows", "--dry-run")
+    assert "/hooks" in site.run("--security", "--workflows")
+    config = site.config.read_bytes()
+    filesystem = tomllib.loads(config.decode())["permissions"]["personal-dev"][
+        "filesystem"
+    ]
+    for directory in {p.parent for p in site.workflow_files()}:
+        assert filesystem[str(directory)] == {".": "read"}
+    site.update_checkout()
+    site.run("--workflows")
+    assert site.config.read_bytes() == config
+    site.run("--security", remove=True, ok=False)
+    site.run("--security", "--workflows", remove=True)
+    assert site.config.read_bytes() == ORIGINAL
+
+
+@pytest.mark.parametrize(
+    "damage", ["missing", "edited", "record", "wrong home", "unsafe directory"]
+)
+def test_unverified_standalone_workflows(site: Installation, damage: str) -> None:
+    site.run("--workflows")
+    asset = site.skills / "security-audit/web.md"
+    if damage == "missing":
+        asset.unlink()
+    elif damage == "edited":
+        asset.write_bytes(b"my edits")
+    elif damage == "record":
+        site.workflows.write_bytes(b"{")
+    elif damage == "wrong home":
+        site.codex = site.codex.rename(site.home / "moved codex")
+    else:
+        asset.parent.chmod(0o775)
+    site.update_checkout()
+    reports = (
+        site.run("--workflows", ok=False),
+        site.run("--upgrade", ok=False),
+        site.run("--workflows", remove=True, ok=False),
+        site.run("--security", "--workflows", ok=False),
+    )
+    for report in reports:
+        assert ("original Codex home" in report) == (damage == "wrong home")
+
+
+@pytest.mark.parametrize(
+    "section, linked", [("security", False), ("security", True), ("workflows", True)]
+)
+def test_missing_managed_section_is_not_standalone(
+    site: Installation, section: str, linked: bool
+) -> None:
+    if linked:
+        site.run("--security", "--workflows")
+    else:
+        site.run("--security")
+    config = site.config.read_bytes()
+    block = manage.managed_section(config, section)
+    assert block
+    config = config.replace(block, b"")
+    if section == "security":
+        config = config.removeprefix(manage.HEADER)
+    site.config.write_bytes(config)
+    site.run("--workflows", ok=False)
+    site.run("--upgrade", ok=False)
+    site.run("--workflows", remove=True, ok=False)
 
 
 def test_late_local_edit_blocks_entire_operation(site: Installation) -> None:
@@ -510,38 +756,16 @@ def test_migrate_legacy_then_retire_reference(site: Installation) -> None:
     )
 
 
-@pytest.mark.parametrize("diverge", [False, True])
-def test_rollback_respects_hook_trust(site: Installation, diverge: bool) -> None:
-    site.run("--security", "--python-hooks")
-    event = f"{site.config}:stop:0:0"
-    end = "# END codex_extensions security"
-    trust = f'\n[hooks.state]\n[hooks.state.{json.dumps(event)}]\ntrusted_hash = "fixture"\n'
-    before = site.config.read_text().replace(end, trust + end)
-    site.config.write_text(before)
-    old = site.hook.read_bytes()
-    site.update_checkout()
-    # Observe the real transaction after each write. Fail the last record
-    # write, optionally simulating another editor changing the installed hook.
-    probe = """
+def fail_record_write(site: Installation, flag: str, checks: str, *args: str) -> None:
+    probe = f"""
 import sys, tomllib
-from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import installer, transaction
-hook = installer.HOME / 'python-hooks/python_hooks.py'
-original = hook.read_bytes()
 write = transaction.write
-def checked(path, expected, new):
-    if path.name == "python-hooks.json":
-        assert hook.read_bytes() != original
-        if sys.argv[2] == "True":
-            hook.write_bytes(b"concurrent change")
-        raise OSError("fixture failure")
-    write(path, expected, new)
-    state = tomllib.loads(installer.CONFIG.read_text())["hooks"].get("state", {})
-    assert hook.read_bytes() == original or not state
+{checks}
 transaction.write = checked
 try:
-    installer.run("install", ["--upgrade"])
+    installer.run("install", [sys.argv[2]])
 except OSError as error:
     assert str(error) == "fixture failure"
 else:
@@ -555,7 +779,8 @@ else:
             "-c",
             probe,
             str(site.checkout / "security"),
-            str(diverge),
+            flag,
+            *args,
         ],
         env={
             "HOME": str(site.home),
@@ -565,6 +790,50 @@ else:
         umask=0o077,
         check=True,
     )
+
+
+def test_rollback_standalone_workflow_install(site: Installation) -> None:
+    site.config.unlink()
+    checks = """
+def checked(path, expected, new):
+    if path.name == "workflows.json":
+        assert len(list(transaction.SKILLS.glob("*/*.md"))) == 10
+        raise OSError("fixture failure")
+    write(path, expected, new)
+"""
+    fail_record_write(site, "--workflows", checks)
+    assert not site.config.exists() and not site.workflows.exists()
+    assert not any(site.skills.iterdir())
+    site.run("--workflows")
+    assert site.workflows.exists()
+
+
+@pytest.mark.parametrize("diverge", [False, True])
+def test_rollback_respects_hook_trust(site: Installation, diverge: bool) -> None:
+    site.run("--security", "--python-hooks")
+    event = f"{site.config}:stop:0:0"
+    end = "# END codex_extensions security"
+    trust = f'\n[hooks.state]\n[hooks.state.{json.dumps(event)}]\ntrusted_hash = "fixture"\n'
+    before = site.config.read_text().replace(end, trust + end)
+    site.config.write_text(before)
+    old = site.hook.read_bytes()
+    site.update_checkout()
+    # Observe the real transaction after each write. Fail the last record
+    # write, optionally simulating another editor changing the installed hook.
+    checks = """
+hook = installer.HOME / 'python-hooks/python_hooks.py'
+original = hook.read_bytes()
+def checked(path, expected, new):
+    if path.name == "python-hooks.json":
+        assert hook.read_bytes() != original
+        if sys.argv[3] == "True":
+            hook.write_bytes(b"concurrent change")
+        raise OSError("fixture failure")
+    write(path, expected, new)
+    state = tomllib.loads(installer.CONFIG.read_text())["hooks"].get("state", {})
+    assert hook.read_bytes() == original or not state
+"""
+    fail_record_write(site, "--upgrade", checks, str(diverge))
     if diverge:
         assert site.hook.read_bytes() == b"concurrent change"
         assert event not in tomllib.loads(site.config.read_text())["hooks"]["state"]

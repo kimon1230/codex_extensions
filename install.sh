@@ -21,7 +21,7 @@ With no arguments, link global instructions on Linux or macOS.
 Linux extras are separate from the instructions link. Choose one or more.
   --security       Set personal-dev permissions and disable sandbox network access.
   --sessions       Add session hooks and the save skill. Requires security.
-  --workflows      Add the four workflow skills. Requires security.
+  --workflows      Add four workflow skills. Works without --security.
   --python-hooks   Add Python formatting and test hooks. Requires security.
   --upgrade        Update all installed extras.
   --interactive    Choose extras and confirm before installing.
@@ -58,7 +58,8 @@ choose_extras() {
         'Security makes personal-dev the default permissions profile.' \
         'It restricts file access, allows writes to plans and status for every' \
         'project, and disables sandbox network access.' \
-        'Other extras require security installed now or previously.'
+        'Only sessions and Python hooks require security.' \
+        'To add security to standalone workflows, select both together.'
     if confirm 'Install security, Git rules and the command guard?'; then extras+=(--security); fi
     if confirm 'Install session hooks and the save skill?'; then extras+=(--sessions); fi
     if confirm 'Install the four workflow skills?'; then extras+=(--workflows); fi
