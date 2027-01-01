@@ -10,6 +10,9 @@ import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+
+from skills.save import session
 
 ROOT = Path(__file__).resolve().parents[1]
 HELPER = ROOT / "skills/save/session.py"
@@ -222,12 +225,168 @@ class Sessions(unittest.TestCase):
         sub.mkdir()
         (sub / "file").touch()
         self.call()
+        saved = json.loads((self.store / "ref-cache.json").read_text())["snapshot"]
         (sub / "file").write_text("updated")
         self.end()
-        self.assertIn("1 untracked", self.progress.read_text())
+        captured = self.progress.read_bytes()
+        pending = captured.decode().split("\n## Auto-captured\n", 1)[1]
+        self.assertEqual(pending.count("<!-- id:"), 1)
+        self.assertNotEqual(pending.split("id:")[1][:16], saved)
+        self.assertIn("1 untracked", pending)
+        self.end()
+        self.assertEqual(self.progress.read_bytes(), captured)
         (sub / "second").touch()
         self.end()
         self.assertIn("2 untracked", self.progress.read_text())
+
+    def test_replacement_preserves_legacy_digest(self) -> None:
+        # Git reports two rows when a staged deletion has an untracked replacement.
+        raw = b"D  README.md\0?? README.md\0"
+        path = self.cwd / "README.md"
+        path.write_text("replacement")
+        info = path.lstat()
+        metadata = f"{info.st_mtime_ns}/{info.st_size}".encode()
+        legacy = hashlib.sha256(raw + metadata + metadata).hexdigest()[:16]
+        with patch.object(session, "git", return_value=raw):
+            snapshot = session.snapshot(self.cwd)
+        self.assertEqual(snapshot["id"], legacy)
+        self.assertIn(
+            "1 staged, 0 unstaged, 1 untracked, 0 unmerged, 1 deleted",
+            snapshot["summary"],
+        )
+        self.assertIn(
+            "tests 0, docs 1, config 0, source 0, other 0", snapshot["summary"]
+        )
+
+    def test_legacy_and_new_observations_are_reviewed_in_order(self) -> None:
+        self.execute(["git", "init", "-q"])
+        self.start("startup")
+        file = self.cwd / "file"
+        file.touch()
+        metadata = f"{file.stat().st_mtime_ns}/0".encode()
+        token = hashlib.sha256(b"?? file\0" + metadata).hexdigest()[:16]
+        old = "Git paths — 0 staged, 0 unstaged, 1 untracked. Verify with git status."
+        legacy = (
+            "\n## Auto-captured\n\n"
+            f"### [observation] 2026-01-01 00:00 UTC <!-- id:{token} -->\n{old}\n"
+        )
+        self.progress.write_text(legacy)
+        self.end()
+        self.assertEqual(self.progress.read_text(), legacy)
+        self.assertIn(old, self.start("resume"))
+        (self.cwd / "test_case.py").touch()
+        self.end()
+        mixed = self.progress.read_text()
+        self.assertTrue(mixed.startswith(legacy))
+        latest = mixed.rsplit("id:", 1)[1][:16]
+        self.assertNotEqual(token, latest)
+        context = self.start("compact")
+        self.assertIn("By name — tests 1", context)
+        self.assertNotIn(old, context)
+        self.call(data=dict(SAVE, reviewed=[latest, token]), ok=False)
+        self.assertEqual(self.progress.read_text(), mixed)
+        unexpected = mixed.replace("tests 1", "tests 1 with notes")
+        self.progress.write_text(unexpected)
+        reviewed = dict(SAVE, reviewed=[token, latest])
+        self.call(data=reviewed, ok=False)
+        self.assertEqual(self.progress.read_text(), unexpected)
+        self.progress.write_text(mixed)
+        self.call(data=reviewed)
+        self.assertNotIn("Auto-captured", self.progress.read_text())
+
+    def test_git_summary_at_handoff(self) -> None:
+        self.execute(["git", "init", "-q"])
+        (self.cwd / "tool.py").touch()
+        (self.cwd / "README.md").touch()
+        self.execute(["git", "add", "tool.py", "README.md"])
+        (self.cwd / "tool.py").write_text("changed")
+        (self.cwd / "README.md").unlink()
+        (self.cwd / "pyproject.toml").touch()
+        (self.cwd / "tests").mkdir()
+        (self.cwd / "tests" / "fixture.json").touch()
+        # Exercise every unmerged XY code using index stages, without a commit.
+        blob = self.execute(["git", "hash-object", "-w", "--stdin"]).strip()
+        stages = {
+            "DD": "1",
+            "AU": "2",
+            "UD": "12",
+            "UA": "3",
+            "DU": "13",
+            "AA": "23",
+            "UU": "123",
+        }
+        index = "".join(
+            f"100644 {blob} {stage}\t{code}.bin\n"
+            for code, numbers in stages.items()
+            for stage in numbers
+        )
+        subprocess.run(
+            ["git", "update-index", "--index-info"],
+            cwd=self.cwd,
+            env=self.env,
+            input=index,
+            text=True,
+            check=True,
+        )
+        self.end()
+        summary = (
+            "Git paths — 2 staged, 2 unstaged, 2 untracked, 7 unmerged, 1 deleted. "
+            "By name — tests 1, docs 1, config 1, source 1, other 7. Verify with git status."
+        )
+        captured = self.progress.read_text()
+        self.assertIn(summary, captured)
+        self.assertIn(summary, self.start("startup"))
+        token = captured.split("id:")[1][:16]
+        self.call(data=dict(SAVE, reviewed=[token], context="x" * 4096))
+        self.end()
+        self.assertNotIn("Auto-captured", self.progress.read_text())
+        self.assertIn(summary, self.history.read_text())
+        for source in ("resume", "compact"):
+            context = self.start(source)
+            self.assertEqual(context.count(summary), 1)
+            self.assertIn("Why: Keep  both histories together.", context)
+            self.assertLessEqual(len(context), 4096)
+
+    def test_private_names_and_latest_checkpoint(self) -> None:
+        self.execute(["git", "init", "-q"])
+        names = (
+            "path-sentinel\n## Auto-captured\nwidget.TEST.tsx",
+            os.fsdecode(b"path-sentinel-\xff.ps1"),
+            "path-sentinel.sh",
+            "path-sentinel.ts",
+            "docs/path-sentinel.py",
+            "path-sentinel.RST",
+            "path-sentinel.YML",
+            "path-sentinel.bin",
+        )
+        for name in names:
+            path = self.cwd / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_text("content sentinel")
+        self.end()
+        auto = self.progress.read_text()
+        self.assertIn("tests 1, docs 2, config 1, source 3, other 1", auto)
+        pending = self.start("resume")
+        self.call(data=dict(SAVE, reviewed=[auto.split("id:")[1][:16]]))
+        saved = self.start("compact")
+        for text in (
+            auto,
+            pending,
+            saved,
+            *(p.read_text() for p in self.store.iterdir()),
+        ):
+            self.assertNotIn("path-sentinel", text)
+            self.assertNotIn("content sentinel", text)
+        self.call(data=dict(SAVE, git="Manual status"))
+        self.assertIn("Git: Manual status", self.history.read_text())
+        self.assertNotIn("Git paths — ", self.start("resume"))
+        self.call()
+        self.assertIn("Git paths — ", self.start("resume"))
+        for name in names:
+            (self.cwd / name).unlink()
+        self.call()
+        self.assertNotIn("Git paths — ", self.start("resume"))
+        self.assertIn("Git: Clean working tree", self.history.read_text())
 
     def test_directory_replaced_by_file(self):
         self.execute(["git", "init", "-q"])
@@ -333,15 +492,21 @@ class Sessions(unittest.TestCase):
         )
         self.assertTrue((skill / "SKILL.md").is_file())
         self.execute(["codex", "features", "list"])
+        self.execute(["git", "init", "-q"])
         self.call()
-        for event in ("SessionStart", "SessionEnd"):
+        (self.cwd / "test_example.py").touch()
+        for event in ("SessionEnd", "SessionStart"):
             hook = config["hooks"][event][0]["hooks"][0]["command"]
             output = self.execute(
                 ["/bin/sh", "-c", hook],
                 dict(hook_event_name=event, cwd=str(self.cwd), source="startup"),
             )
-            if event == "SessionStart":
-                self.assertIn("Verify resume", output)
+            if event == "SessionEnd":
+                self.assertIn("By name — tests 1", self.progress.read_text())
+            else:
+                context = json.loads(output)["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Verify resume", context)
+                self.assertIn("By name — tests 1", context)
         self.execute([remove, "--sessions"])
         self.assertEqual(cfg.read_bytes(), before)
         self.assertFalse(skill.exists())

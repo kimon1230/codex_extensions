@@ -9,14 +9,28 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
 HOME = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 AUTO = "\n## Auto-captured\n"
+GIT_SUMMARY = (
+    r"Git paths — [0-9]+ staged, [0-9]+ unstaged, [0-9]+ untracked"
+    r"(?:, [0-9]+ unmerged, [0-9]+ deleted\. By name — tests [0-9]+, "
+    r"docs [0-9]+, config [0-9]+, source [0-9]+, other [0-9]+)?"
+    r"\. Verify with git status\."
+)
 AUTO_ENTRY = re.compile(
     r"\n### \[observation\] \d{4}-\d\d-\d\d \d\d:\d\d UTC <!-- id:([0-9a-f]{16}) -->\n"
-    r"Git paths — \d+ staged, \d+ unstaged, \d+ untracked\. Verify with git status\.\n"
+    + GIT_SUMMARY
+    + r"\n"
+)
+UNMERGED = {b"DD", b"AU", b"UD", b"UA", b"DU", b"AA", b"UU"}
+CONFIG_SUFFIXES = {".toml", ".ini", ".cfg", ".conf", ".json", ".yaml", ".yml"}
+SOURCE_SUFFIXES = frozenset(
+    ".py .sh .bash .ps1 .js .jsx .ts .tsx .cjs .mjs .cts .mts "
+    ".c .h .cpp .cs .go .java .rs .rb .php".split()
 )
 PROGRESS = "session-progress.md"
 PROJECT = "project-status.md"
@@ -85,7 +99,35 @@ def write(path: Path, text: str) -> None:
             tmp.unlink(missing_ok=True)
 
 
-def snapshot(root: Path) -> dict:
+def category(path: Path) -> str:
+    """Estimate a category from the relative name alone."""
+    directories = {part.lower() for part in path.parts[:-1]}
+    name = path.name.lower()
+    suffix = path.suffix.lower()
+    if (
+        directories & {"test", "tests", "__tests__"}
+        or name.startswith(("test_", "test."))
+        or path.stem.lower().endswith(("_test", ".test", ".spec"))
+    ):
+        return "tests"
+    if (
+        directories & {"doc", "docs"}
+        or name == "readme"
+        or name.startswith("readme.")
+        or suffix in {".md", ".mdx", ".rst"}
+    ):
+        return "docs"
+    if (
+        name in {"dockerfile", "makefile", ".editorconfig", ".gitignore"}
+        or suffix in CONFIG_SUFFIXES
+    ):
+        return "config"
+    if suffix in SOURCE_SUFFIXES:
+        return "source"
+    return "other"
+
+
+def snapshot(root: Path) -> dict[str, str]:
     # Disable rename pairing so each NUL-delimited record has exactly one path.
     raw = git(
         root,
@@ -98,21 +140,35 @@ def snapshot(root: Path) -> dict:
     if not raw:
         return {}
     digest = hashlib.sha256(raw)
-    staged = modified = untracked = 0
+    staged = modified = untracked = unmerged = deleted = 0
+    paths: set[Path] = set()
     for row in raw.rstrip(b"\0").split(b"\0"):
-        if row[:2] == b"??":
+        status = row[:2]
+        if status == b"??":
             untracked += 1
+        elif status in UNMERGED:
+            unmerged += 1
         else:
-            staged += row[0:1] != b" "
-            modified += row[1:2] != b" "
+            staged += status[:1] != b" "
+            modified += status[1:] != b" "
+            deleted += b"D" in status
+        # Categorize replacements once, but keep every row in the legacy digest.
+        path = Path(os.fsdecode(row[3:]))
+        paths.add(path)
         try:
-            info = (root / os.fsdecode(row[3:])).lstat()
+            info = (root / path).lstat()
         except (FileNotFoundError, NotADirectoryError):
             continue
         digest.update(f"{info.st_mtime_ns}/{info.st_size}".encode())
+    counts = Counter(category(path) for path in paths)
     return {
         "id": digest.hexdigest()[:16],
-        "summary": f"Git paths — {staged} staged, {modified} unstaged, {untracked} untracked. Verify with git status.",
+        "summary": (
+            f"Git paths — {staged} staged, {modified} unstaged, {untracked} untracked, "
+            f"{unmerged} unmerged, {deleted} deleted. By name — tests {counts['tests']}, "
+            f"docs {counts['docs']}, config {counts['config']}, source {counts['source']}, "
+            f"other {counts['other']}. Verify with git status."
+        ),
     }
 
 
@@ -231,6 +287,10 @@ def update(folder: Path, root: Path, repo: bool, mode: str, data: dict) -> None:
                 for key in priority
             ]
             groups = re.split(r"(?m)(?=^## )", progress)
+            # A clean or manually summarized save supersedes older dirty snapshots.
+            latest = groups[-1].rstrip("\n").rsplit("\n", 1)[-1]
+            if re.fullmatch(GIT_SUMMARY, latest):
+                recent.append(latest)
             for group in reversed(groups):
                 entries = re.split(r"(?m)(?=^### )", group)
                 recent.append(entries[0].split("\n", 1)[0][:300])
@@ -238,7 +298,7 @@ def update(folder: Path, root: Path, repo: bool, mode: str, data: dict) -> None:
                     recent.extend(
                         line[:300]
                         for line in entry.splitlines()
-                        if line.startswith(("### ", "Why: ", "Git paths — "))
+                        if line.startswith(("### ", "Why: "))
                     )
             context = header + "\n".join(recent)
             print(
@@ -282,9 +342,12 @@ def update(folder: Path, root: Path, repo: bool, mode: str, data: dict) -> None:
                 "Review pending automatic entries and pass their IDs in order"
             )
     state["snapshot"] = current.get("id")
+    include_snapshot = bool(current) and "git" not in data
     if repo:
         data.setdefault("git", current.get("summary", "Clean working tree"))
     entry, summary = checkpoint(data, stamp)
+    if include_snapshot:
+        entry += "\n" + current["summary"] + "\n"
     result = {
         PROGRESS: (progress or "# Session progress\n") + entry,
         PROJECT: (history or "# Project status\n") + summary,

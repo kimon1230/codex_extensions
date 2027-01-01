@@ -69,7 +69,7 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | Test | What it exercises |
 | --- | --- |
 | [test_security.py](tests/test_security.py) | Guard decisions, permission configuration, and Git rules |
-| [test_sessions.py](tests/test_sessions.py) | Project identity, checkpoints, lifecycle events, and recovery |
+| [test_sessions.py](tests/test_sessions.py) | Project identity, Git summaries, legacy observation IDs, installed hooks, checkpoints and recovery |
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
 | [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
@@ -138,6 +138,10 @@ SessionStart  → recent history → additionalContext
 ```
 
 The [save skill](skills/save/SKILL.md) defines the checkpoint input. The main session reviews pending IDs in order and supplies the original rationale for decisions. SessionStart returns up to 4,096 characters. On resume, reconcile the [full history](README.md#status-files) with the worktree.
+
+`snapshot()` uses [Git's porcelain v1 status](https://git-scm.com/docs/git-status#_porcelain_format_version_1) with NUL delimiters and rename detection disabled. Keep all rows in the observation ID, including repeated metadata when a staged deletion and untracked replacement share a path. Count that path once by name. Tests take precedence over documentation, configuration, source and other files. For example, `tests/fixture.json` counts as a test. Unmerged rows contribute only to the conflict count and their category.
+
+Keep the writer and `GIT_SUMMARY` pattern in sync. The save helper accepts both legacy and current observations in order and refuses unexpected text. A default dirty save also records the summary in `session-progress.md` so the next session can restore it without querying Git status. Only the newest group supplies a summary. A later clean save or explicit `git` override supersedes older counts. The override stays in `project-status.md`.
 
 The helper derives a project name from the origin, Git root, or working directory. It checks the root identity in `ref-cache.json` to detect collisions. An exclusive lock serializes updates. The `.pending.json` journal lets the next invocation complete an interrupted publication of both histories and the cache. Keep recovery and ownership checks together when changing the file format.
 

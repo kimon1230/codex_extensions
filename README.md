@@ -173,11 +173,19 @@ In the Codex CLI, run [`/statusline`](https://learn.chatgpt.com/docs/developer-c
 
 | Event | What gets recorded or restored |
 | --- | --- |
-| Explicit save | Decisions, rationale, validation evidence, and next steps in two project histories |
-| Session start, resume, or compaction | Up to 4,096 characters of recent context for Codex to reconcile with the working tree |
-| Session end | Counts of staged, unstaged, and untracked paths in a dirty Git worktree. No file contents, diffs, or transcripts |
+| Explicit save | Decisions, rationale, validation evidence, next steps and a Git summary in the project histories |
+| Session start, resume, or compaction | Up to 4,096 characters of recent context, including the latest checkpoint or pending Git summary when available |
+| Session end | A pending observation for outstanding Git changes that haven't already been captured |
 
-Automatic summaries can miss changes with identical metadata or an abrupt disconnect. Review pending observations at the next explicit save.
+For example, a session that ends with a staged source file, an unresolved conflict in a test and a new document might leave this summary.
+
+```text
+Git paths — 1 staged, 0 unstaged, 1 untracked, 1 unmerged, 0 deleted. By name — tests 1, docs 1, config 0, source 1, other 0. Verify with git status.
+```
+
+Git can count a path as both staged and unstaged. Deleted paths also count toward those totals. Conflicts count separately as unmerged. The helper estimates one category per distinct path from its name and directory. Automatic summaries omit changed filenames, file contents, diffs and transcripts.
+
+Treat these counts as historical. An abrupt disconnect or an edit with identical metadata can escape capture. Check `git status` and review pending observations at the next `$save`.
 
 ### Status files
 
@@ -296,6 +304,8 @@ After installing, start a new Codex session in a project directory. Check `/stat
 ```
 
 Restart Codex and review `SessionStart` and `SessionEnd` in `/hooks`. Both invoke the [session helper](skills/save/session.py) installed under `~/.agents/skills/save/`. Start or resume a session after trusting the commands.
+
+For an existing installation, follow the [upgrade steps](#updating) and review both hooks again. The updated helper accepts older pending observations. Before downgrading, use `$save` to review any pending summaries with categories. If an older helper refuses them, switch back to the updated helper and complete the review there.
 
 ```bash
 ./install.sh --workflows
