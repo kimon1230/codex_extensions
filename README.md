@@ -1,10 +1,9 @@
 # Codex Extensions
 
-[![Tests](https://img.shields.io/badge/Tests-pytest-0A9EDC?logo=pytest&logoColor=white)](DEVELOPER.md#testing)
-[![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white)](DEVELOPER.md#setup)
-[![Ruff](https://img.shields.io/badge/Lint-Ruff-261230?logo=ruff)](DEVELOPER.md#testing)
-[![Black](https://img.shields.io/badge/Code%20style-Black-000000)](DEVELOPER.md#testing)
-[![License](https://img.shields.io/badge/License-MIT-green)](LICENSE)
+[![OpenAI Codex](https://img.shields.io/badge/OpenAI-Codex-116B59)](https://openai.com/codex/)
+[![Linux, macOS, and Windows compatibility](https://img.shields.io/badge/Platforms-Linux%20%2F%20macOS%20%2F%20Windows-2764A4)](#compatibility)
+[![5 skills](https://img.shields.io/badge/Skills-5-6842A0)](#skills)
+[![MIT license](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
 Codex Extensions is a set of instructions and tools for OpenAI Codex. Install it once for your user account to give Codex the same ground rules across your repositories. You can then start each chat with the task at hand.
 
@@ -16,7 +15,7 @@ The Windows installer also includes four [skills](#skills) for reviewing plans, 
 
 ## Linux and macOS quick start
 
-With Git and Codex installed, run these commands in Terminal as your regular user.
+With Git and Codex installed, run these commands in Terminal as your regular user. You don't need Python for this step.
 
 ```bash
 git clone https://github.com/kimon1230/codex_extensions.git
@@ -48,7 +47,14 @@ Restart Codex and open a new chat. One installation covers both clients using th
 | macOS | [CLI and desktop app](#linux-and-macos-quick-start) | Bash installer for global instructions. Native macOS unverified |
 | Linux desktop | CLI installer only | Desktop integration unverified |
 
-The Linux helpers require `/usr/bin/python3` 3.11 or later. After a Codex upgrade, rerun the [sandbox check](DEVELOPER.md#sandbox-check) before relying on the profile.
+### Prerequisites
+
+Both quick starts require Git and Codex. You can install the global instructions on all three platforms and the four workflow skills on Windows and macOS without Python.
+
+[![Linux extras and development require Python 3.11 or later](https://img.shields.io/badge/Linux%20extras%20and%20development-Python%203.11%2B-3776AB?logo=python&logoColor=white)](DEVELOPER.md#setup)
+
+- **[Linux extras](#linux-extras)** use the system interpreter. Check that `/usr/bin/python3 --version` reports 3.11 or later. Activating a virtual environment won't change which interpreter the installer uses.
+- **[Development](DEVELOPER.md#setup)** uses a project virtual environment with Python 3.11 or later. The compatibility table lists the version used for testing.
 
 ## Structure
 
@@ -205,7 +211,7 @@ The security profile, session persistence, and Python hooks require Linux. For P
 
 To install all components, use a regular Bash terminal outside Codex. You need GNU coreutils, Git, `codex` on your `PATH`, and Python 3.11+ at `/usr/bin/python3`. Review the [security profile](#security) first. It becomes the default and disables sandbox network access.
 
-Run the disposable sandbox check before changing your Codex configuration. Continue only if it prints `Filesystem checks passed` and exits successfully.
+Run the disposable [sandbox check](DEVELOPER.md#sandbox-check) before changing your Codex configuration and after each Codex upgrade. Continue only if it prints `Filesystem checks passed` and exits successfully.
 
 ```bash
 ./tests/test_sandbox.sh

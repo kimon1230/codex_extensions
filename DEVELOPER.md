@@ -1,10 +1,15 @@
 # Developer Guide
 
+[![Lint with Ruff](https://img.shields.io/badge/Lint-Ruff-261230?logo=ruff)](#testing)
+[![Format with Black](https://img.shields.io/badge/Code%20style-Black-000000)](#testing)
+
 [README](README.md) · [Linux and macOS quick start](README.md#linux-and-macos-quick-start) · [Windows quick start](README.md#windows-quick-start) · [Troubleshooting](README.md#troubleshooting)
 
 ## Setup
 
-Work from the checkout root with Python 3.11 or later. [requirements-dev.txt](requirements-dev.txt) pins pytest, Ruff, and Black. [pyproject.toml](pyproject.toml) contains their settings. Keep separate checkouts and virtual environments for native Windows and WSL2. Python virtual environments contain platform-specific executables and paths.
+Use Python 3.11 or later for development. The optional Linux installers rely on [`tomllib`](https://docs.python.org/3/library/tomllib.html), which Python 3.11 added to the standard library. The pinned version of Black also requires 3.11 or later. For installation alone, see the [prerequisites](README.md#prerequisites).
+
+Work from the checkout root. [requirements-dev.txt](requirements-dev.txt) pins pytest, Ruff, and Black. [pyproject.toml](pyproject.toml) contains their settings. Keep separate checkouts and virtual environments for native Windows and WSL2. Python virtual environments contain platform-specific executables and paths.
 
 ### Linux, WSL2, and macOS
 
@@ -46,7 +51,7 @@ See [Installation](README.md#installation) for the separate steps to activate co
 
 ## Testing
 
-Run the standard checks from the Linux checkout root. They use disposable homes, so you can test without installing extensions into your own Codex home. The README Tests badge links here and does not report a CI result.
+Run the standard checks from the Linux checkout root. They use disposable homes, so you can test without installing extensions into your own Codex home.
 
 ```bash
 .venv/bin/python -m pytest -q
