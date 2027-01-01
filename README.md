@@ -8,46 +8,31 @@
 
 Custom hooks, skills, rules, and a permission profile for Codex.
 
-[Linux quick start](#linux-quick-start) · [Compatibility](#compatibility) · [Installation](#installation) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
+[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
-## Linux quick start
+## Linux and macOS quick start
 
-For **global instructions only**, follow [CLI installation](#cli-installation). For **all components** on a fresh Linux CLI setup, use a regular Bash terminal outside Codex. You need Git, GNU coreutils, `codex` on your `PATH`, and Python 3.11+ at `/usr/bin/python3`. Review the [instructions](global/AGENTS.md) and [security profile](#security) first. The profile becomes the default and disables sandbox network access.
-
-Clone the repository or open your existing checkout. Run each block only after the previous one succeeds.
+With Git and Codex installed, run these commands in Terminal as your regular user.
 
 ```bash
-git clone https://github.com/kimon1230/codex_extensions.git && cd codex_extensions
+git clone https://github.com/kimon1230/codex_extensions.git
+cd codex_extensions
+./install.sh
 ```
 
-Run the disposable sandbox check before changing your Codex configuration. Continue only if it prints `Filesystem checks passed` and exits successfully.
+Start a new Codex session. The installer links [global instructions](global/AGENTS.md) into your Codex home. Keep the checkout in place. For more features, see [Linux extras](#linux-extras) or [macOS workflows](#macos-workflows).
 
-```bash
-./tests/test_sandbox.sh
+## Windows quick start
+
+For the native [Codex CLI](https://developers.openai.com/codex/cli/) and [Windows desktop app](https://developers.openai.com/codex/app/windows/), install [Git for Windows](https://git-scm.com/downloads/win) and run these commands in PowerShell as your regular user.
+
+```powershell
+git clone https://github.com/kimon1230/codex_extensions.git
+Set-Location .\codex_extensions
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1
 ```
 
-Close any sessions editing your configuration. Install from the checkout root as your regular user. If a step fails, earlier components stay installed. Check [Troubleshooting](#troubleshooting) before retrying.
-
-```bash
-(
-    set -e
-    umask 077
-    codex_home="${CODEX_HOME:-$HOME/.codex}"
-    mkdir -p "$codex_home/plans" "$codex_home/status"
-    if [ ! -e "$codex_home/config.toml" ]; then
-        touch "$codex_home/config.toml"
-    fi
-    ./install.sh
-    ./install.sh --security
-    ./install.sh --sessions
-    ./install.sh --workflows
-    ./install.sh --python-hooks
-)
-```
-
-Restart Codex, check `/status` for `personal-dev`, and inspect each command in `/hooks` before trusting it. Compare the entries with the [hook registration table](DEVELOPER.md#hook-registration). Start a new session after recording trust.
-
-[Enable Python hooks](#python-hooks) separately for each trusted project. Installing the hooks leaves the project list unchanged.
+Restart Codex and open a new chat. One installation covers both clients using the default Windows home. It copies the global instructions and four [workflow skills](#skills). No Python, WSL, or administrator access is required. See [Windows details](#windows) for updates and removal.
 
 ## Compatibility
 
@@ -55,8 +40,8 @@ Restart Codex, check `/status` for `personal-dev`, and inspect each command in `
 | --- | --- | --- |
 | Linux x86-64 CLI | [Automated](#linux) | Standard tests and installer checked with Codex CLI 0.180.0 and Python 3.13.5 |
 | Windows WSL2 CLI | [Linux installer inside WSL2](#windows-cli-in-wsl2) | Untested in WSL2. Run the sandbox check in the distribution |
-| Native Windows | [CLI](#native-windows-cli) and [desktop app](#windows-desktop-app) | Manual instructions and Markdown skills, untested on Windows |
-| macOS | [CLI and desktop app](#macos) | Manual instructions and Markdown skills, untested on macOS |
+| Native Windows | [PowerShell for CLI and desktop](#windows-quick-start) | Tested with PowerShell 7 on Linux. Native Windows unverified |
+| macOS | [CLI and desktop app](#linux-and-macos-quick-start) | Bash installer for global instructions. Native macOS unverified |
 | Linux desktop | CLI installer only | Desktop integration unverified |
 
 The Linux helpers require `/usr/bin/python3` 3.11 or later. After a Codex upgrade, rerun the [sandbox check](DEVELOPER.md#sandbox-check) before relying on the profile.
@@ -65,7 +50,8 @@ The Linux helpers require `/usr/bin/python3` 3.11 or later. After a Codex upgrad
 
 ```text
 ├── global/AGENTS.md             # Global coding and workflow instructions
-├── install.sh                   # Install one component at a time
+├── install.sh                   # Linux and macOS instructions, optional Linux components
+├── install.ps1                  # Windows install and removal
 ├── uninstall.sh                 # Remove a matching installation
 ├── security/
 │   ├── profile.toml             # personal-dev filesystem and network policy
@@ -106,7 +92,7 @@ The [Python hooks](security/python_hooks.py) run only in [explicitly enabled rep
 
 ## Skills
 
-Invoke a skill by name in Codex. Install `--sessions` for `$save` and `--workflows` for the four review and implementation skills.
+Invoke a skill by name in Codex. Windows installs the four review and implementation skills together. On Linux use `--workflows` for those four and `--sessions` for `$save`. On macOS see [workflow setup](#macos-workflows).
 
 | Skill | Purpose | Example prompt |
 | --- | --- | --- |
@@ -120,7 +106,7 @@ The three review skills share a [review contract](skills/review-output-contract.
 
 ## Rules
 
-[Global instructions](global/AGENTS.md) cover planning, validation, handoffs, and Git publication. Language conventions apply to the files being edited.
+[Global instructions](global/AGENTS.md) put UX, accessibility, and industry best practices at the center of design and review. They also cover planning, validation, handoffs, and Git publication. Language conventions apply to the files being edited.
 
 - **Python** uses the project virtual environment. Add imports and their first uses together so Ruff keeps them.
 - **JavaScript and TypeScript** follow the project's package manager and lockfile, use ES modules where appropriate, and prefer strict TypeScript.
@@ -166,34 +152,53 @@ The helper derives the project name from the Git origin, falling back to the rep
 
 | Setting or file | Purpose |
 | --- | --- |
-| `$CODEX_HOME/AGENTS.md` | Link to this checkout's global instructions |
+| `$CODEX_HOME/AGENTS.md` | Global instructions linked on Linux and macOS, copied on Windows |
 | `$CODEX_HOME/config.toml` | Default profile, filesystem and network permissions, and hook registrations generated from the [profile template](security/profile.toml) and selected components |
 | [`security/git.rules`](security/git.rules) | Copied to `$CODEX_HOME/rules/codex-extensions.rules` |
 | `$CODEX_HOME/python-hooks/python-projects.txt` | One trusted Git worktree root per line |
 
 ## Installation
 
-Choose the environment where you run Codex. The automated installer targets the Linux CLI. The manual paths below install the global instructions and optional Markdown workflows. They leave the permission profile, Git enforcement, session persistence, and Python hooks uninstalled.
+Use the [Linux and macOS quick start](#linux-and-macos-quick-start) or the [Windows quick start](#windows-quick-start). Already cloned the repository? Run just the installer from its root. Both installers check for conflicts with existing [global instructions](https://developers.openai.com/codex/guides/agents-md/).
 
-Global instructions and Markdown workflows need no Python environment. For work on this repository, see the [Linux, WSL2, and macOS setup](DEVELOPER.md#setup) or [Windows PowerShell setup](DEVELOPER.md#windows-powershell).
-
-See [Compatibility](#compatibility) for platform-specific installation links and tested versions.
-
-The automated path uses GNU `ln -sT`, absolute Linux executable paths, and Unix file locks. Only the Linux CLI path has been tested for this repository. The other paths use Codex's [global instructions](https://developers.openai.com/codex/guides/agents-md/) and [skill discovery](https://developers.openai.com/codex/skills/).
+The security profile, session persistence, and Python hooks require Linux. For Python development on this repository, see the [Developer Guide](DEVELOPER.md#setup).
 
 ## Linux
 
-### CLI installation
+### Linux extras
 
-Install Git and the [Codex CLI](https://developers.openai.com/codex/cli/). Use Bash and GNU coreutils on Linux. Review [the global instructions](global/AGENTS.md) before installing them. Run these commands as your regular user. If you already have a checkout, run just `./install.sh` from its root.
+To install all components, use a regular Bash terminal outside Codex. You need GNU coreutils, Git, `codex` on your `PATH`, and Python 3.11+ at `/usr/bin/python3`. Review the [security profile](#security) first. It becomes the default and disables sandbox network access.
+
+Run the disposable sandbox check before changing your Codex configuration. Continue only if it prints `Filesystem checks passed` and exits successfully.
 
 ```bash
-git clone https://github.com/kimon1230/codex_extensions.git
-cd codex_extensions
-./install.sh
+./tests/test_sandbox.sh
 ```
 
-Start a fresh Codex session in a project directory. Keep the checkout in place. The installer refuses to replace an existing instructions file or proceed when `AGENTS.override.md` could shadow it.
+Close any sessions editing your configuration. Install from the checkout root as your regular user. If a step fails, earlier components stay installed. Check [Troubleshooting](#troubleshooting) before retrying.
+
+```bash
+(
+    set -e
+    umask 077
+    codex_home="${CODEX_HOME:-$HOME/.codex}"
+    mkdir -p "$codex_home/plans" "$codex_home/status"
+    if [ ! -e "$codex_home/config.toml" ]; then
+        touch "$codex_home/config.toml"
+    fi
+    ./install.sh
+    ./install.sh --security
+    ./install.sh --sessions
+    ./install.sh --workflows
+    ./install.sh --python-hooks
+)
+```
+
+Restart Codex, check `/status` for `personal-dev`, and inspect each command in `/hooks` before trusting it. Compare the entries with the [hook registration table](DEVELOPER.md#hook-registration). Start a new session after recording trust.
+
+[Enable Python hooks](#python-hooks) separately for each trusted project. Installing the hooks leaves the project list unchanged.
+
+### Individual components
 
 **The default install changes only the instructions.** Run optional installers from the checkout root, one flag at a time.
 
@@ -290,102 +295,33 @@ For a full removal, run the applicable commands in this order. Remove dependent 
 
 Restart Codex. Removal preserves unrelated configuration, project history, and the Python project list. The final command removes only the instructions link pointing to this checkout.
 
-## macOS
+## macOS workflows
 
-### CLI and desktop app
+The [quick start](#linux-and-macos-quick-start) links the global instructions for the CLI and desktop app when both use the same home. Run `./uninstall.sh` from this checkout to remove the link.
 
-Install the [Codex CLI](https://developers.openai.com/codex/cli/) or [desktop app](https://developers.openai.com/codex/app/). Use Terminal to clone the repository and review [global/AGENTS.md](global/AGENTS.md). Skip the clone if you already have the checkout.
+To add optional [skills](https://developers.openai.com/codex/skills/), use Finder's **Go → Go to Folder** to open your home folder. Create `~/.agents/skills/` if needed.
 
-```bash
-git clone https://github.com/kimon1230/codex_extensions.git
-cd codex_extensions
-```
-
-From the checkout root, copy the instructions into the Codex home used by your client. The desktop app may have a different environment from your terminal. Use the default `~/.codex` for clients using the default home.
-
-```bash
-codex_home="${CODEX_HOME:-$HOME/.codex}"
-target="$codex_home/AGENTS.md"
-override="$codex_home/AGENTS.override.md"
-if [ -e "$target" ] || [ -L "$target" ] || [ -e "$override" ] || [ -L "$override" ]; then
-    printf '%s\n' 'Existing instructions found. Review and merge manually.'
-else
-    mkdir -p "$codex_home" && cp -n global/AGENTS.md "$target"
-fi
-```
-
-For the CLI, start a new session in your project. For the desktop app, reopen the app, select a local project, and start a new chat. If both clients use the same home, one copy is enough. Continue with [manual workflows and verification](#manual-workflows-and-verification).
+1. Copy the desired directories from [skills/](skills/) into `~/.agents/skills/`. Choose `critical-review`, `code-review`, `security-audit`, or `implement-batch`. Preserve any existing skills.
+2. For each review skill, copy [review-output-contract.md](skills/review-output-contract.md) beside its `SKILL.md` and name the copy `contract.md`.
+3. Restart Codex. Refresh these copies after updating the checkout. To uninstall, remove only the files you copied.
 
 ## Windows
 
+The [PowerShell installer](install.ps1) copies instructions to `%USERPROFILE%\.codex\AGENTS.md` and workflows to `%USERPROFILE%\.agents\skills`. It respects an absolute `CODEX_HOME` for instructions. Skills are shared across Codex homes for the same Windows user. The command's [execution policy](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_powershell_exe?view=powershell-5.1) applies only to that PowerShell process. It leaves your system policy and Codex configuration unchanged.
+
+### Update or uninstall on Windows
+
+Run this from the original checkout **before** updating it. It removes unchanged installed files, including the shared workflows. If you edited a file, the installer stops so you can preserve your changes.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\install.ps1 -Uninstall
+```
+
+To upgrade, update the checkout and rerun the [Windows installer](#windows-quick-start). Restart Codex after installation or removal.
+
 ### Windows CLI in WSL2
 
-1. Follow [Microsoft's WSL installation guide](https://learn.microsoft.com/en-us/windows/wsl/install). On a new installation, run `wsl --install` in administrator PowerShell and restart if prompted. Confirm the distribution uses version 2 with `wsl --list --verbose`.
-2. Open the Linux distribution. Install Git and the [Codex CLI](https://developers.openai.com/codex/cli/) inside it. For optional components, check `/usr/bin/python3 --version` for Python 3.11 or later.
-3. Clone into the Linux filesystem and install the global instructions from the WSL shell.
-
-```bash
-git clone https://github.com/kimon1230/codex_extensions.git "$HOME/codex_extensions"
-cd "$HOME/codex_extensions" && ./install.sh
-```
-
-4. Run `codex` from the WSL shell. Keep the Linux Codex home separate from the Windows home. For optional components, follow [Security](#security) in WSL and verify the disposable sandbox check passes before proceeding. Use the [Linux update](#updating) and [removal](#uninstalling) steps inside the same distribution.
-
-### Native Windows CLI
-
-Install [Git for Windows](https://git-scm.com/downloads/win) and the [Codex CLI](https://developers.openai.com/codex/cli/). Follow the [PowerShell installation](#powershell-installation) below. Start a new `codex` session from your project directory.
-
-### Windows desktop app
-
-1. Install the [Windows desktop app](https://developers.openai.com/codex/app/windows/). The native agent runs in PowerShell. The Windows app and native CLI share `%USERPROFILE%\.codex` by default. If you already installed the instructions there, skip the copy.
-2. For the default native agent, follow the [PowerShell installation](#powershell-installation). Restart the app, open a local project, and create a new chat.
-3. If you prefer a WSL2 agent, open **Settings**, change **Agent environment** to **WSL**, and restart the app. The integrated terminal setting is independent. Opening a WSL folder alone leaves the agent setting unchanged.
-
-The [Windows app and WSL CLI use separate homes by default](https://developers.openai.com/codex/app/windows/). Installing inside WSL alone does not configure the Windows app. Keep the app's instructions in the Windows home. Avoid copying Linux hook registrations into Windows because the commands reference Linux paths. Verify each client separately.
-
-### PowerShell installation
-
-Run PowerShell as your regular Windows user. Install [Git for Windows](https://git-scm.com/downloads/win) to clone the repository or open an existing checkout. Review [global/AGENTS.md](global/AGENTS.md) before copying it.
-
-```powershell
-git clone https://github.com/kimon1230/codex_extensions.git
-Set-Location .\codex_extensions
-```
-
-If you plan to edit or check the Python code, follow the [PowerShell virtual environment steps](DEVELOPER.md#windows-powershell) from this directory. Skip that step for the CLI or desktop instructions alone.
-
-Use the default Windows home below for the desktop app. For a native CLI with a custom home, set `$codexHome = $env:CODEX_HOME` instead of the first line.
-
-```powershell
-$codexHome = Join-Path $HOME '.codex'
-[System.IO.Directory]::CreateDirectory($codexHome) | Out-Null
-$target = Join-Path $codexHome 'AGENTS.md'
-$override = Join-Path $codexHome 'AGENTS.override.md'
-if ((Test-Path -LiteralPath $target) -or (Test-Path -LiteralPath $override)) {
-    Write-Warning 'Existing instructions found. Review and merge manually.'
-} else {
-    $source = (Resolve-Path -LiteralPath '.\global\AGENTS.md').Path
-    [System.IO.File]::Copy($source, $target, $false)
-}
-```
-
-## Manual workflows and verification
-
-These steps apply to macOS and native Windows. If you already have global instructions, merge the sections you want into your active file. A nonempty `AGENTS.override.md` takes precedence over `AGENTS.md`. Review the planning and checkpoint instructions for your environment because the manual installation omits the Linux `$save` helper.
-
-### Optional workflow skills
-
-Using Finder or File Explorer, create the following directories under your user home. On macOS use **Go → Go to Folder** and enter `~/.agents/skills`. On Windows use `%USERPROFILE%\.agents\skills`. If a skill directory already exists, compare its contents before making changes.
-
-1. Copy the desired directories from [skills/](skills/) into the user skills directory. Choose `critical-review`, `code-review`, `security-audit`, or `implement-batch`. Each directory must contain its own `SKILL.md`.
-2. For each of the three review skills you copied, place a copy of [review-output-contract.md](skills/review-output-contract.md) beside its `SKILL.md` and rename the copy to `contract.md`.
-3. Restart the client. If a workflow calls for `$save`, ask for an unsaved handoff in chat. Keep the Linux session helper out of native Windows installations.
-
-### Verify, update, and remove
-
-Start a fresh chat in each client. Ask **“Which global instructions did you load, and who is responsible for commits and pushes?”** Expect the instructions to leave both to you. If you installed workflows, confirm the skill appears in the skill picker and try a scoped review.
-
-Manual copies stay unchanged when you update the checkout. Compare and refresh the instructions, selected skills, and matching contracts together. To uninstall, remove only the files you copied or the sections you merged. Preserve existing instructions and unrelated skills. Restart the client and repeat the verification.
+If you run the CLI inside [WSL2](https://learn.microsoft.com/en-us/windows/wsl/install), follow the [Linux quick start](#linux-and-macos-quick-start) in your distribution's home directory. The [Windows app and WSL CLI use separate homes by default](https://developers.openai.com/codex/app/windows/). Use the Windows installer for the native app.
 
 ## Troubleshooting
 
@@ -395,7 +331,7 @@ Manual copies stay unchanged when you update the checkout. Compare and refresh t
 | `Existing sandbox, permissions or hooks configuration` | The security installer stops on conflicting settings. Review the top-level sandbox, permissions, and hooks entries in `config.toml` and check for `hooks.json`. Preserve existing rules while reconciling them. |
 | `Unsafe directory` or `Review manually` | Check the reported path for ownership, group or other write access, and symlinks. For a changed installation, compare managed files with the original checkout before following the [update procedure](#updating). |
 | Sandbox test warns about PATH aliases or fails to start | Run it from a regular Linux terminal with `codex` on `PATH`. A disposable home can trigger an alias warning. Require exit code zero and `Filesystem checks passed` before proceeding. |
-| Wrong profile, missing skills, or inactive hooks | Confirm the installer and client use the same account and Codex home. Restart, check `/status`, and review `/hooks`. Start a fresh session after trusting the expected commands. Windows desktop and the WSL CLI have [different defaults](#windows-desktop-app). |
+| Wrong profile, missing skills, or inactive hooks | Confirm the installer and client use the same account and Codex home. Restart, check `/status`, and review `/hooks`. Start a fresh session after trusting the expected commands. Windows desktop and the WSL CLI have [different defaults](#windows-cli-in-wsl2). |
 | Python checks do nothing | Verify the exact worktree root in [the project list](#python-hooks) and the tools in that project's `.venv/bin/`. Formatting requires a successful `apply_patch`. The Stop hook needs a dirty project with a manifest and test directory. |
 
 For focused test commands and a walkthrough of the installed components, see the [Developer Guide](DEVELOPER.md#testing).

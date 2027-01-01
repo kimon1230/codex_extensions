@@ -1,6 +1,6 @@
 # Developer Guide
 
-[README](README.md) · [Linux quick start](README.md#linux-quick-start) · [Compatibility](README.md#compatibility) · [Troubleshooting](README.md#troubleshooting)
+[README](README.md) · [Linux and macOS quick start](README.md#linux-and-macos-quick-start) · [Windows quick start](README.md#windows-quick-start) · [Troubleshooting](README.md#troubleshooting)
 
 ## Setup
 
@@ -8,7 +8,7 @@ Work from the checkout root with Python 3.11 or later. [requirements-dev.txt](re
 
 ### Linux, WSL2, and macOS
 
-Check `python3 --version` before creating the environment. On macOS these commands cover local development tools. For the full suite use Linux with Bash, GNU coreutils, Git, and `codex` on your `PATH`. The installers and installed hooks use `/usr/bin/python3`, which must also be 3.11 or later.
+Check `python3 --version` before creating the environment. On macOS these commands cover local development tools. For the full suite use Linux with Bash, GNU coreutils, Git, and `codex` on your `PATH`. The optional Linux installers and installed hooks use `/usr/bin/python3`, which must also be 3.11 or later.
 
 ```bash
 python3 -m venv .venv
@@ -19,6 +19,8 @@ python3 -m venv .venv
 On macOS, use the Ruff and Black commands under [Testing](#testing) for static checks. In WSL2, run the Linux commands inside the distribution. The standard suite has been verified only on Linux.
 
 ### Windows PowerShell
+
+For installation alone, follow the [Windows quick start](README.md#windows-quick-start). You can also [test the installer](#powershell-installer-test) without Python.
 
 Use a native Windows checkout. Run `py -3 --version` and confirm Python 3.11 or later. If the Python launcher is unavailable, use `python --version` and `python -m venv .venv` with a suitable interpreter. Skip creation if this checkout already has a compatible Windows environment.
 
@@ -66,6 +68,17 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
 | [test_install.sh](tests/test_install.sh) | Global instructions link, conflicts, and removal in a temporary home. With `jq` and Codex it also checks instruction discovery |
+| [test_install.ps1](tests/test_install.ps1) | Windows instructions and workflows, conflicts, custom homes, repeat runs, and removal |
+
+### PowerShell installer test
+
+Run this from the checkout root in Windows PowerShell. The test creates a temporary profile, checks installation and removal, and restores the original environment.
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy RemoteSigned -File .\tests\test_install.ps1
+```
+
+With PowerShell 7 on Linux, run `pwsh -NoProfile -File ./tests/test_install.ps1`. That exercises the script logic. Check Windows path handling and client discovery on Windows itself.
 
 ### Sandbox check
 
@@ -123,7 +136,9 @@ The helper derives a project name from the origin, Git root, or working director
 
 ### Install mechanism
 
-[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the global instructions link directly. Each optional flag selects a Python installer and a marked section of `$CODEX_HOME/config.toml`.
+[install.ps1](install.ps1) uses the Windows user profile for skills and honors `CODEX_HOME` for global instructions. It checks all destinations before writing and adds an ownership comment to the Markdown copies. The `-Uninstall` switch compares each file with its expected content before removal. Keep the script compatible with Windows PowerShell 5.1 and PowerShell 7.
+
+[install.sh](install.sh) and [uninstall.sh](uninstall.sh) handle the global instructions link directly on Linux and macOS. Use portable utility options for this path. On Linux, each optional flag selects a Python installer and a marked section of `$CODEX_HOME/config.toml`.
 
 | Module | Responsibilities |
 | --- | --- |

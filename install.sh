@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+root=$(cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
 if [[ $# == 1 && $1 == --security ]]; then
     exec /usr/bin/python3 -I "$root/security/manage.py" install
 fi
@@ -28,6 +28,7 @@ if [[ -e "$target" || -L "$target" ]]; then
     printf 'Refusing to replace %s. Back it up and reconcile instructions first.\n' "$target" >&2
     exit 1
 fi
-mkdir -p -- "$home"
-ln -sT -- "$source_file" "$target"
+mkdir -p "$home"
+# Both BSD and GNU ln use the source basename for a directory destination.
+ln -s "$source_file" "$home/"
 printf 'Installed %s. Start a fresh Codex session.\n' "$target"
