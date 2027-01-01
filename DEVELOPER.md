@@ -49,6 +49,43 @@ The native Windows environment supports linting and formatting. The full pytest 
 
 See [Installation](README.md#installation) for the separate steps to activate components in your own sessions.
 
+### Optional pre-commit secret scan
+
+Contributors can use the [Git hook](.githooks/pre-commit) to scan staged changes before each commit. The extension installers leave Git hooks alone. Install [Gitleaks v8](https://github.com/gitleaks/gitleaks#installing) from a trusted source and make sure your Git client can find it on `PATH`. The hook uses the current `git` command or `protect` on older builds. It runs locally and suppresses matching lines and raw diagnostics.
+
+For a one-time check, review the hook and run this from the checkout root. A silent exit with status zero means the scan found no matches.
+
+```bash
+sh .githooks/pre-commit
+```
+
+To enable automatic checks, run the following in Bash from the root of a trusted primary clone. It installs a copy shared by that clone's linked worktrees. If you use a hook manager, a custom hooks directory, or an existing hook, integrate the reviewed script there and propagate its exit status. Keep your existing setup.
+
+```bash
+(
+    set -euo pipefail
+    hook=$(git rev-parse --git-path hooks/pre-commit)
+    if [[ "$hook" != .git/hooks/pre-commit || ! -d .git || -L .git ||
+          -L .git/hooks || -e "$hook" || -L "$hook" ]]; then
+        printf '%s\n' 'Check your hooks directory and any existing pre-commit hook. Nothing installed.' >&2
+        exit 1
+    fi
+    sh .githooks/pre-commit
+    mkdir -p .git/hooks
+    set -C
+    cat .githooks/pre-commit > "$hook"
+    chmod u+x "$hook"
+    git hook run pre-commit
+)
+```
+
+Run `git hook run pre-commit` to check the installed copy without committing. The copy stays in place if this last check fails. To remove or update it, compare `.git/hooks/pre-commit` with the version you installed. Preserve any edits and remove only your copy. For an update, review the new script and repeat the installation.
+
+- **Possible secret.** Use `git diff --cached --name-only` to locate staged files. Inspect the staged versions privately, remove the value, stage the correction, and rerun the check. Editing the working file alone leaves the staged value intact.
+- **Incomplete scan.** Check Git and Gitleaks on the client's `PATH`, the active index, and scanner configuration. The hook stops if `GIT_EXTERNAL_DIFF` or `diff.external` is set because an external tool can hide the patch. Use Git's built-in diff for the scan.
+
+This check covers staged changes only. Gitleaks uses its built-in rules by default. Local configuration and ignores, Git attributes, text conversion, and binary files can limit detection. A local hook can be bypassed. The hook has been tested on Linux. Native Windows and macOS remain unverified.
+
 ## Testing
 
 Run the standard checks from the Linux checkout root. They use disposable homes, so you can test without installing extensions into your own Codex home.
@@ -71,6 +108,7 @@ Use `.venv/bin/python -m pytest -q tests/test_trust.py` to run one suite. [tests
 | [test_security.py](tests/test_security.py) | Guard decisions, permission configuration, and Git rules |
 | [test_sessions.py](tests/test_sessions.py) | Project identity, Git summaries, legacy observation IDs, installed hooks, checkpoints and recovery |
 | [test_extensions.py](tests/test_extensions.py) | Python project boundaries, formatters, pytest, and workflow installation |
+| [test_pre_commit.py](tests/test_pre_commit.py) | Staged scans, alternate indexes, error handling, and private output. Real scanner cases skip if Gitleaks is unavailable |
 | [test_review_contract.py](tests/test_review_contract.py) | Review interfaces, reference links, and checks for missing or duplicate evaluation cases |
 | [test_trust.py](tests/test_trust.py) | Installation conflicts, trust preservation, and removal |
 | [test_upgrade.py](tests/test_upgrade.py) | Linux previews, upgrades, legacy migration, retired files, backups, rollback, and hook trust |
@@ -105,6 +143,12 @@ After installing the affected components, start a fresh Codex session in a trust
 2. In an [enabled Python worktree](README.md#python-hooks), edit a Python file through `apply_patch`. Inspect the diff and the test result at the end of the turn.
 3. Use `$save` to record a decision, resume the session, and confirm that the correct project's history appears.
 4. Request a scoped review and verify that Codex waits for approval before fixing findings.
+
+## Updating the changelog
+
+Add a [changelog](CHANGELOG.md) entry when you change installation steps, compatibility, defaults, security controls, or workflow behavior. Document fixes users will notice in the same change. Skip internal refactors and routine maintenance.
+
+Group entries by the date of the change (`YYYY-MM-DD`), newest first. Combine related changes, name the affected platform or feature, and lead with any action users need to take. Link to the relevant README section for detailed steps.
 
 ## Architecture
 

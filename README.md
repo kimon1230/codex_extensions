@@ -11,7 +11,7 @@ The [global instructions](global/AGENTS.md) ask Codex to preserve your work, fol
 
 The Windows installer also includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these workflows separately. [Linux extras](#linux-extras) let you restrict file and network access, save progress between sessions, and run Python checks automatically.
 
-[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Updates](#updating) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
+[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Updates](#updating) · [Changelog](CHANGELOG.md) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
 ## Linux and macOS quick start
 

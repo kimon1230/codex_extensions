@@ -1,0 +1,35 @@
+#!/bin/sh
+# Scan Git's active index without printing matching lines or scanner diagnostics.
+
+stop_scan() {
+    printf '%s\n' "$1" >&2
+    exit 1
+}
+
+command -v gitleaks >/dev/null 2>&1 ||
+    stop_scan 'Install Gitleaks v8 and make sure Git can find it on PATH before committing.'
+command -v git >/dev/null 2>&1 ||
+    stop_scan 'Git must be on PATH to scan staged changes.'
+
+# An external diff command can consume the patch and leave nothing to scan.
+if [ "${GIT_EXTERNAL_DIFF+x}" = x ] || git config --get diff.external >/dev/null 2>&1; then
+    stop_scan 'Cannot verify staged changes with GIT_EXTERNAL_DIFF or diff.external set. See DEVELOPER.md.'
+elif [ "$?" -ne 1 ]; then
+    stop_scan 'Cannot read Git configuration. Check your Git settings before retrying.'
+fi
+
+if gitleaks git --help >/dev/null 2>&1; then
+    set -- git --pre-commit
+else
+    set -- protect
+fi
+
+# Older builds can report a Git error while returning zero.
+status=0
+diagnostics=$(gitleaks "$@" --staged --redact --no-banner \
+    --log-level error --exit-code 23 2>&1) || status=$?
+case "$status" in
+    0) [ -z "$diagnostics" ] && exit 0 ;;
+    23) stop_scan 'Possible secret in staged changes. Review privately, remove the value and stage the correction.' ;;
+esac
+stop_scan 'Secret scan incomplete. Check the Git index, Gitleaks v8 and scanner configuration. See DEVELOPER.md.'
