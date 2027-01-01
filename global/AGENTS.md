@@ -56,6 +56,13 @@ Apply the relevant sections to each file in a mixed-language change.
 - After each batch inspect the diff and run project-defined formatting, tests, lint without fixes and type checks using the manifest, documentation or CI as evidence. Verify any automatic formatting before relying on it.
 - Fix validation failures before advancing. After three unsuccessful attempts on the same failure, stop and report attempts, evidence and likely cause. Distinguish passed, failed and skipped checks.
 
+## Continuous integration
+
+- Assess CI at project setup, on request and when build, dependency installation, test, runtime, platform or delivery requirements change. Respect explicit local-only choices. Check project policy and existing jobs. If local configuration is missing, consider shared or external CI before concluding coverage is absent.
+- If coverage is missing, propose the smallest automated check that catches a realistic regression on the project's normal integration path. Reuse project commands for fast, reproducible builds and tests. Choose environments and additional checks by risk.
+- Stay within approved scope. An assessment alone authorizes no workflow edits, uploads, remote runs, spending, permission changes or deployments. Validate configuration and trusted commands locally where possible. Avoid running untrusted code or exposing secrets or privileged runners to it.
+- Distinguish local results, a CI run for the intended event and revision, and evidence that failure prevents merging. Missing required proof blocks completion. Give the smallest safe next check. Local-only acceptance needs no remote run.
+
 ## Mutation testing
 
 - Start with a passing baseline. Prefer a disposable isolated copy of the current source including relevant local changes. Verify that tests load the mutated copy.
@@ -68,7 +75,8 @@ Apply the relevant sections to each file in a mixed-language change.
 - For nontrivial implementation, write a plan before coding. Use Codex plan mode when available for complex work. Single-file trivial fixes, small configuration adjustments and one-liners are exempt. Use a master plan and individual feature plans for related features.
 - Run $critical-review on each plan before presenting it. Number batches from 1 and renumber when inserting prerequisites. Use $implement-batch for planned batches. Retain decision-log.md and retire only completed plans owned by this workflow.
 - Track intake, planning, executing, validating, reviewing and done. When blocked, explain the blocker and options, then resume the interrupted stage once resolved.
-- Run $code-review for changes exceeding three source files, excluding generated and vendored files, builds, lockfiles and fixtures. Run $security-audit for authentication, input handling or external integrations. Finish with evidence of validation and remaining risks.
+- Run $code-review for changes exceeding three source files, excluding generated and vendored files, builds, lockfiles and fixtures. Finish with evidence of validation and remaining risks.
+- Run $security-audit for authentication, input handling or external integrations. Also run it when adding CI or changing pipeline triggers, job commands, control scripts, runners or trust boundaries such as permissions. Ordinary source or test edits under unchanged jobs do not by themselves trigger an audit.
 - Check skill availability first. If a skill is unavailable, disclose that, perform the equivalent checks directly where possible and label self-review clearly. Never claim independent review or automation that did not occur.
 
 ## Review and remediation

@@ -3,15 +3,17 @@
 [![OpenAI Codex](https://img.shields.io/badge/OpenAI-Codex-116B59)](https://openai.com/codex/)
 [![Linux, macOS, and Windows compatibility](https://img.shields.io/badge/Platforms-Linux%20%2F%20macOS%20%2F%20Windows-2764A4)](#compatibility)
 [![5 skills](https://img.shields.io/badge/Skills-5-6842A0)](#skills)
+[![Hooks for Linux](https://img.shields.io/badge/Hooks-Linux-B45309)](#hooks)
+[![Quick start requires no Python](https://img.shields.io/badge/Quick%20start-No%20Python%20required-0F6B68)](#prerequisites)
 [![MIT license](https://img.shields.io/badge/License-MIT-green)](LICENSE)
 
-Codex Extensions is a set of instructions and tools for OpenAI Codex. Install it once for your user account to give Codex the same ground rules across your repositories. You can then start each chat with the task at hand.
+Codex Extensions gives OpenAI Codex an opinionated workflow for planning, implementing, and reviewing changes across your repositories. It builds on Codex's native support for instructions, skills, and hooks. Optional [Linux extras](#linux-extras) add guardrails for file and network access, carry project context between sessions, and automate Python checks.
 
-The [global instructions](global/AGENTS.md) ask Codex to preserve your work, follow each project's conventions, plan substantial changes, and report which checks passed, failed, or were skipped. You keep control of commits and pushes.
+Install the [global instructions](global/AGENTS.md) once for your user account. They ask Codex to preserve your work, follow each project's conventions, plan substantial changes, and report which checks passed, failed, or were skipped. You keep control of commits and pushes.
 
-The Windows installer also includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these workflows separately. [Linux extras](#linux-extras) let you restrict file and network access, save progress between sessions, and run Python checks automatically.
+The Windows installer includes four [skills](#skills) for reviewing plans, implementing approved changes, reviewing code, and auditing security. On Linux and macOS you can add these skills separately.
 
-[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Updates](#updating) · [Changelog](CHANGELOG.md) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
+[Linux and macOS](#linux-and-macos-quick-start) · [Windows](#windows-quick-start) · [Using the skills](#skills) · [Updates](#updating) · [Changelog](CHANGELOG.md) · [How reviews work](#how-reviews-work) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Developer Guide](DEVELOPER.md)
 
 ## Linux and macOS quick start
 
@@ -106,17 +108,71 @@ The [Python hooks](security/python_hooks.py) run only in [explicitly enabled rep
 
 ## Skills
 
-Type an installed skill's name in a Codex prompt and tell it what to work on. These examples follow a file importer from planning through review.
+In the Codex CLI, use [`/skills`](https://learn.chatgpt.com/docs/developer-commands?surface=cli) to browse installed skills or type `$` to select one. Tell Codex what to work on and what success looks like. You can request a review directly, even when the [review rules](#how-reviews-work) wouldn't trigger one.
 
-| Skill | Purpose | Example prompt |
-| --- | --- | --- |
-| [`$critical-review`](skills/critical-review/SKILL.md) | Check a plan before implementation | `$critical-review Does the import plan cover recovery from a malformed row?` |
-| [`$implement-batch`](skills/implement-batch/SKILL.md) | Coordinate one approved batch and validate the combined changes | `$implement-batch Implement batch 1 of the import plan.` |
-| [`$code-review`](skills/code-review/SKILL.md) | Check correctness, design, performance, and tests | `$code-review Check whether a failed import can leave partial data behind.` |
-| [`$security-audit`](skills/security-audit/SKILL.md) | Assess security risks and verify proposed fixes | `$security-audit Review how the importer handles untrusted files.` |
-| [`$save`](skills/save/SKILL.md) | Record decisions, evidence, and next steps | `$save Record the parser decision and remaining rollout check.` |
+The [Windows quick start](#windows-quick-start) includes the four review and implementation skills. The Linux and macOS quick start installs global instructions only.
 
-The first four skills come with the [Windows installer](#windows-quick-start) and can be [copied manually on macOS](#macos-workflows). On Linux, follow the [setup steps](#linux-extras) for `--workflows` and, if you want `$save`, `--sessions`. Both require the [security profile](#security), which disables sandbox network access by default.
+- On [macOS](#macos-workflows), copy the four skills manually.
+- On [Linux](#linux-extras), choose `--workflows` for the four skills and `--sessions` for `$save`. Both options require the [security profile](#security), which disables sandbox network access by default.
+- If a skill is missing after installation, [check the active account and Codex home](#troubleshooting).
+
+### Choosing a skill
+
+These examples use a file importer that must leave existing records intact if any row fails.
+
+**Check a plan with [`$critical-review`](skills/critical-review/SKILL.md).** Name the plan or use the one you just wrote. The [verdict](#reading-the-result) tells you whether anything blocks implementation. Codex asks before revising the plan.
+
+```text
+$critical-review Does the import plan prevent partial writes if the last row fails?
+```
+
+**Build one approved batch with [`$implement-batch`](skills/implement-batch/SKILL.md).** Once the plan review is clean, approve the work and specify the plan and batch number. Codex coordinates the changes, runs checks and reports what passed, what remains open and whether the batch is complete.
+
+```text
+$implement-batch Implement batch 1 of the approved import plan.
+```
+
+**Review code with [`$code-review`](skills/code-review/SKILL.md).** By default Codex checks staged and unstaged changes and relevant untracked source. Name a file, branch or the whole project for a different scope. Findings explain the failure and how to test for it.
+
+```text
+$code-review Check the importer changes and tests for partial writes on failure.
+```
+
+**Check safeguards with [`$security-audit`](skills/security-audit/SKILL.md).** Start with the changed code and related controls, or name a specific boundary. The report identifies who controls the input, what needs protection and which safeguards Codex could verify.
+
+```text
+$security-audit Review file imports. Can a user overwrite another team's records?
+```
+
+**Save a handoff with [`$save`](skills/save/SKILL.md) on Linux.** Record decisions, checks and next steps in the [project histories](#status-files). Leave out secrets and private data. In a new session, ask Codex to read the full histories and decisions and compare them with the checkout before continuing.
+
+```text
+$save Record why we chose rollback, which tests passed and what's left to verify.
+```
+
+### Requesting a framework assessment
+
+Ask `$security-audit` to check a specific operation against a named standard or regulation. Include the edition or effective date if you know it. You can also use this approach for other questions, such as access to health records under HIPAA or data collection under GDPR.
+
+```text
+$security-audit Check payment logs against applicable PCI DSS requirements.
+Use synthetic transactions and identify anything we still need to verify.
+```
+
+```text
+$security-audit Review release approvals against the SOC 2 Trust Services
+Criteria for our assessment. Separate pipeline settings from proof of enforcement.
+```
+
+Codex verifies requirements with the issuer or regulator and cites the applicable version and section alongside the local evidence. When public lookup is permitted, searches use public framework terms only. For offline work, provide an authorized copy of the relevant requirements and sanitized evidence.
+
+A pipeline file may show an approval step. If you also need proof that it blocked an unapproved release, coverage stays incomplete until Codex can verify that behavior. A redacted run record can help close the gap. A technical review cannot certify compliance.
+
+### Continuous integration
+
+When you start a project or change how it builds, runs tests, or supports a platform, Codex checks whether your CI covers the change. For example, if you add Windows support to a library, Codex can suggest a native installation test or confirm that a shared job already covers it. You can also ask for a CI assessment directly.
+
+The [global instructions](global/AGENTS.md#continuous-integration) work without the optional skills and respect projects that use local checks only. Asking for an assessment leaves workflows and remote settings untouched. Codex distinguishes local results, checks run for the relevant change, and evidence that a failure blocks merging.
 
 ### How reviews work
 
@@ -124,7 +180,7 @@ You can request any review directly. The [global instructions](global/AGENTS.md)
 
 - **Plan review** checks each plan before Codex presents it to you.
 - **Code review** applies when more than three source files change. Generated and vendored files, build outputs, lockfiles, and fixtures don't count.
-- **Security review** applies to authentication, input handling, or external integrations, even in a single file. A change can require both code and security review.
+- **Security review** applies to authentication, input handling, or external integrations, even in a single file. It also applies when adding CI or changing pipeline triggers, job commands, control scripts, runners, or trust boundaries such as permissions. Adding a test to an existing suite doesn't by itself require a security review. A change can require both code and security review.
 
 If a review skill is unavailable, the instructions ask Codex to say so, perform the checks it can, and label the result as self-review.
 
@@ -167,7 +223,15 @@ The optional `personal-dev` profile adds enforcement. Start Codex at the project
 
 ## Status Line
 
-In the Codex CLI, run [`/statusline`](https://learn.chatgpt.com/docs/developer-commands) to choose and reorder footer fields such as model, remaining context, rate limits, and Git branch. Codex saves your selection in `config.toml`. No extension installation is required.
+The Codex CLI has a built-in status line. Try this layout for the current session without changing your saved settings.
+
+```text
+/statusline model-with-reasoning git-branch context-remaining five-hour-limit weekly-limit
+```
+
+The footer shows the model and reasoning level, Git branch, remaining context, and how much of each available usage limit you have left. Append `permissions` to see the active permission profile or sandbox settings, or `task-progress` to track the latest plan checklist when available.
+
+To save a layout, run [`/statusline`](https://learn.chatgpt.com/docs/developer-commands?surface=cli) without arguments. Choose and reorder the fields, then confirm. Codex saves your selection in `config.toml`.
 
 ## Context Persistence
 
@@ -420,12 +484,24 @@ If you run the CLI inside [WSL2](https://learn.microsoft.com/en-us/windows/wsl/i
 | --- | --- |
 | Installer refuses to replace `AGENTS.md` or finds an override | Review both files in the active Codex home. Merge the instructions you want into the active file. Keep a backup of your own changes. |
 | `Existing sandbox, permissions or hooks configuration` | The security installer stops on conflicting settings. Review the top-level sandbox, permissions, and hooks entries in `config.toml` and check for `hooks.json`. Preserve existing rules while reconciling them. |
-| `Unsafe directory` or `Review manually` | Check the reported path for ownership, group or other write access, and symlinks. For a modified installation, see [Backups and recovery](#backups-and-recovery). |
+| `Unsafe directory` | Follow the [Linux permission checks](#linux-directory-permissions) below. |
+| `Review manually` after editing an installed file | Preserve your changes and see [Backups and recovery](#backups-and-recovery). |
 | Sandbox test warns about PATH aliases or fails to start | Run it from a regular Linux terminal with `codex` on `PATH`. A disposable home can trigger an alias warning. Require exit code zero and `Filesystem checks passed` before proceeding. |
 | Wrong profile, missing skills, or inactive hooks | Confirm the installer and client use the same account and Codex home. Restart, check `/status`, and review `/hooks`. Start a fresh session after trusting the expected commands. Windows desktop and the WSL CLI have [different defaults](#windows-cli-in-wsl2). |
 | Python checks do nothing | Verify the exact worktree root in [the project list](#python-hooks) and the tools in that project's `.venv/bin/`. Formatting requires a successful `apply_patch`. The Stop hook needs a dirty project with a manifest and test directory. |
 
 For focused test commands and a walkthrough of the installed components, see the [Developer Guide](DEVELOPER.md#testing).
+
+### Linux directory permissions
+
+The Linux extras installer stops if someone else could replace files or directories that Codex uses. It leaves existing permissions unchanged. For example, a workflow upgrade can report group write access on both `~/.agents` and `~/.agents/skills`.
+
+1. Start with the parent directory. Verify that you own it, that its path has no symlinks, and that you trust its contents. If another user or tool needs write access, review the sharing arrangement before proceeding.
+2. If the write access is unintended, run only that directory's suggested Bash command. Stop on error. The installer suggests `g-w` to remove group write access, `o-w` for other users, or `go-w` for both. It never runs these commands for you.
+3. Repeat the original command with `--dry-run`. A child directory may have changed while its parent was writable. Before acting on the new preview, check again that the child is a directory you own, that its path has no symlinks, and that you trust its contents.
+4. Repeat for any remaining directories. Once the preview succeeds, review the proposed changes and retry without `--dry-run`.
+
+If the installer reports a symlink, a different owner, or a path that isn't a directory, verify the installation location and resolve that conflict first. Changing permissions alone won't fix it.
 
 ## License
 

@@ -18,17 +18,64 @@ HEADER = b'default_permissions = "personal-dev" # codex_extensions\n'
 
 def check_directories(*directories: Path) -> None:
     """Check existing installation directories without changing user permissions."""
+    problems = []
+    commands = []
     for directory in (HOME, *directories):
+        path = str(directory)
+        display = shlex.quote(path) if path.isprintable() else ascii(path)
         try:
+            if directory.parent.resolve(strict=True) != directory.parent:
+                problems.append(f"Unsafe directory {display} has a redirected parent.")
+                break
             info = directory.lstat()
         except FileNotFoundError:
             continue
-        if (
-            not stat.S_ISDIR(info.st_mode)
-            or info.st_uid != os.geteuid()
-            or info.st_mode & 0o022
-        ):
-            raise SystemExit(f"Unsafe directory: {directory}. Review manually.")
+        except (OSError, RuntimeError) as error:
+            message = f"Could not inspect directory {display}."
+            if isinstance(error, OSError) and error.errno is not None:
+                message += f" {os.strerror(error.errno)}."
+            problems.append(message)
+            break
+
+        mode = stat.S_IMODE(info.st_mode)
+        label = f"Unsafe directory path {display} ({mode:04o})"
+        if stat.S_ISLNK(info.st_mode):
+            problems.append(f"{label} is a symbolic link.")
+            break
+        if not stat.S_ISDIR(info.st_mode):
+            problems.append(f"{label} is not a directory.")
+            break
+        if info.st_uid != os.geteuid():
+            problems.append(f"{label} has a different owner.")
+            break
+        if mode & 0o022:
+            who, writers = {
+                0o020: ("g", "group members"),
+                0o002: ("o", "other users"),
+                0o022: ("go", "group members and other users"),
+            }[mode & 0o022]
+            problems.append(f"{label} is writable by {writers}.")
+            if path.isprintable():
+                commands.append(f"  chmod {who}-w -- {display}")
+
+    if problems:
+        problems.append("Review manually. Verify the paths and contents.")
+        if commands:
+            problems.append(
+                "Anyone with write access could replace files used by Codex."
+            )
+            problems.append("If this access is unintended, use Bash to remove it.")
+            if len(commands) > 1:
+                problems.append("Secure the parent first. Stop on error.")
+            for index, command in enumerate(commands):
+                if index:
+                    problems.append(
+                        "Repeat the preview with --dry-run. Recheck the next "
+                        "directory's type, owner and contents before continuing."
+                    )
+                problems.append(command)
+        problems.append("Retry the original command after resolving the problem.")
+        raise SystemExit("\n".join(problems))
 
 
 def runtime_access(legacy: bool) -> str:

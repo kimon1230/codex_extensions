@@ -16,7 +16,7 @@ Run four independent first-round roles under the shared contract.
 1. Correctness and logic. Check requirements, assumptions, contradictions, interfaces and data shapes against the implementation.
 2. Robustness. Check boundaries, malformed inputs, retries, concurrency, portability and data preservation. What remains after a partial failure? Can the user recover safely?
 3. Feasibility and performance. Challenge the assumption most likely to invalidate the approach. Check dependencies, sequencing, cost and simpler alternatives, including doing less or reusing existing behavior.
-4. Completeness and tests. Map each requirement to observable success and relevant failure checks. Walk the primary user journey, including defaults, accessibility, feedback and recovery. For integrations or persistent changes check rollout, failure signals and rollback where applicable.
+4. Completeness and tests. Map each requirement to observable success and relevant failure checks. Walk the primary user journey, including defaults, accessibility, feedback and recovery. For integrations or persistent changes check rollout, failure signals and rollback where applicable. At setup or when CI needs change, identify which automated check would catch a realistic regression, where it runs and how failure surfaces. Accept equivalent shared coverage and respect local-only scope. Keep suggestions separate from unmet requirements or demonstrated risks.
 
 Include this instruction in every reviewer brief, including follow-ups.
 

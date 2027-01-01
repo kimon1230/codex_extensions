@@ -1,8 +1,10 @@
 """Exercise the public Linux installer across disposable checkout updates."""
 
+import errno
 import hashlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -11,6 +13,8 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+
+from security import manage
 
 ROOT = Path(__file__).resolve().parents[1]
 ALL = ("--python-hooks", "--workflows", "--sessions", "--security")
@@ -314,8 +318,131 @@ def test_command_change_without_code_change_revokes_only_affected_trust(
     }
 
 
+def test_skill_parent_permission_recovery() -> None:
+    with tempfile.TemporaryDirectory(dir=ROOT, prefix=".team's $tools-") as tmp:
+        site = Installation(Path(tmp))
+        site.run("--security", "--workflows")
+        site.update_checkout()
+        parents = (site.skills.parent, site.skills)
+        fixes = [["chmod", "g-w", "--", str(p)] for p in parents]
+        for directory in parents:
+            directory.chmod(0o775)
+
+        for flags, remove in (
+            (("--dry-run", "--workflows"), False),
+            (("--workflows",), False),
+            (("--upgrade",), False),
+            (("--workflows",), True),
+        ):
+            output = site.run(*flags, remove=remove, ok=False)
+            assert output.count("(0775)") == 2
+            assert "group members" in output and "replace" in output
+            commands = [
+                line.strip()
+                for line in output.splitlines()
+                if line.strip().startswith("chmod ")
+            ]
+            assert commands == [shlex.join(args) for args in fixes]
+            assert "parent first" in output and "Stop on error" in output
+            between = output.split(commands[0], 1)[1].split(commands[1], 1)[0]
+            assert "--dry-run" in between and "Recheck" in between
+
+        subprocess.run(fixes[0], check=True)
+        preview = site.run("--dry-run", "--workflows", ok=False)
+        assert shlex.join(fixes[1]) in preview and shlex.join(fixes[0]) not in preview
+        subprocess.run(fixes[1], check=True)
+        assert all(p.stat().st_mode & 0o777 == 0o755 for p in parents)
+        site.run("--workflows")
+        assert "Already up to date" in site.run("--dry-run", "--workflows")
+
+
+def test_parent_repair_rechecks_replaced_child(site: Installation) -> None:
+    site.run("--security", "--workflows")
+    parent = site.skills.parent
+    parent.chmod(0o775)
+    site.skills.chmod(0o775)
+    assert site.run("--dry-run", "--workflows", ok=False).count("chmod ") == 2
+
+    # The child can change before the owner secures its parent.
+    moved = site.skills.rename(site.home / "moved")
+    site.skills.symlink_to(moved, target_is_directory=True)
+    parent.chmod(0o755)
+    preview = site.run("--dry-run", "--workflows", ok=False)
+    assert "symbolic link" in preview and "chmod" not in preview
+    assert moved.stat().st_mode & 0o777 == 0o775
+
+
+def test_inspection_denied(site: Installation, monkeypatch: pytest.MonkeyPatch) -> None:
+    site.skills.parent.mkdir(mode=0o700)
+    monkeypatch.setattr(manage, "HOME", site.codex)
+    original = Path.lstat
+
+    def deny_child(path: Path) -> os.stat_result:
+        if path == site.skills:
+            raise PermissionError(errno.EACCES, "private detail")
+        return original(path)
+
+    monkeypatch.setattr(Path, "lstat", deny_child)
+    with pytest.raises(SystemExit) as error:
+        manage.check_directories(site.skills.parent, site.skills)
+    message = str(error.value)
+    assert os.strerror(errno.EACCES) in message and str(site.skills) in message
+    assert "private detail" not in message and "chmod" not in message
+
+
+@pytest.mark.parametrize("mode,who", [(0o707, "o"), (0o777, "go")])
+def test_other_write_access(site: Installation, mode: int, who: str) -> None:
+    site.skills.parent.mkdir(mode=0o700)
+    site.skills.mkdir()
+    site.skills.chmod(mode)
+    output = site.run("--security", "--sessions", ok=False)
+    assert "other users" in output
+    assert f"chmod {who}-w -- {shlex.quote(str(site.skills))}" in output
+
+
+def test_non_directory_has_no_permission_fix(site: Installation) -> None:
+    site.skills.parent.write_text("personal file")
+    output = site.run("--security", "--workflows", ok=False)
+    assert "not a directory" in output and "chmod" not in output
+
+
+def test_wrong_owner_has_no_permission_fix(
+    site: Installation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    site.codex.chmod(0o775)
+    monkeypatch.setattr(manage, "HOME", site.codex)
+    other_uid = site.codex.stat().st_uid + 1
+    monkeypatch.setattr(os, "geteuid", lambda: other_uid)
+    with pytest.raises(SystemExit, match="owner") as error:
+        manage.check_directories()
+    assert "chmod" not in str(error.value)
+
+
+def test_unprintable_path_has_no_permission_fix(
+    site: Installation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(manage, "HOME", site.codex)
+    directory = site.home / "two\nlines"
+    directory.mkdir()
+    directory.chmod(0o775)
+    with pytest.raises(SystemExit) as error:
+        manage.check_directories(directory)
+    message = str(error.value)
+    assert r"two\nlines" in message and "chmod" not in message
+
+
+def test_redirected_home_has_no_permission_fix(site: Installation) -> None:
+    site.run("--security", "--workflows")
+    site.skills.parent.chmod(0o775)
+    alias = site.home.parent / "alias"
+    alias.symlink_to(site.home, target_is_directory=True)
+    site.home = alias  # Keep the original physical CODEX_HOME.
+    output = site.run("--workflows", ok=False)
+    assert "redirected" in output and "chmod" not in output
+
+
 @pytest.mark.parametrize(
-    "relative", ["custom codex/codex-extensions", ".agents/skills"]
+    "relative", ["custom codex/codex-extensions", ".agents", ".agents/skills"]
 )
 def test_redirected_directory_blocks_upgrade(site: Installation, relative: str) -> None:
     site.run(*ALL)
@@ -323,7 +450,8 @@ def test_redirected_directory_blocks_upgrade(site: Installation, relative: str) 
     directory = site.home / relative
     moved = directory.rename(site.home / "elsewhere")
     directory.symlink_to(moved, target_is_directory=True)
-    site.run("--upgrade", ok=False)
+    output = site.run("--upgrade", ok=False)
+    assert "symbolic link" in output and "chmod" not in output
 
 
 def test_migrate_legacy_then_retire_reference(site: Installation) -> None:

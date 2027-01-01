@@ -19,6 +19,8 @@ Extract deliverables, affected paths, acceptance tests and dependencies. Check s
 - More than three acceptance criteria
 - Cross-module dependencies
 
+At setup, on request or when builds, dependency installation, test needs, supported environments or delivery change, assess CI against project policy. Respect local-only choices and account for shared or external jobs. Implement approved CI work alongside the feature, reusing project commands. Propose the smallest check for newly uncovered risks without expanding scope. Assessment alone authorizes no workflow edits, uploads, remote runs, spending, permission changes or deployments.
+
 ## 2. Assign the work
 
 Map each task to an owner and list its input and output files. Run independent modules in parallel through subagents where authorized and available. Use the inherited model and fresh context where supported. Keep shared files with the coordinator. Serialize overlapping work and dependent modules. For small tasks or unavailable delegation, identify direct execution and cover the same checks. Report permission and capability failures immediately.
@@ -38,7 +40,9 @@ Read every report and inspect actual changes. Resolve concerns explicitly. Suppl
 
 Run documented full tests, formatting checks, lint without fixes and type checks. Verify hook results before relying on them. Use the project virtual environment. Handle failures in the main session. After three failed attempts on a problem stop and explain the evidence. Count a cascade strike when a distinct repair breaks a previously passing module, excluding shared fixture failures. Report the running count on failures and stop at three strikes per batch for a design reassessment.
 
-Apply $code-review for more than three changed source files and $security-audit for input handling, authentication or external integrations. Follow their remediation approval gates. Avoid claiming independent validation if unavailable.
+For CI changes, check configuration and trusted commands locally where possible. Trace both success and failure without running untrusted code. Report local results separately from a run for the intended event and revision and from evidence that failure prevents merging. Missing required proof blocks completion. Give the smallest safe next check. Local-only acceptance needs no remote run.
+
+Apply $code-review for more than three changed source files and $security-audit for input handling, authentication or external integrations. Also run $security-audit when adding CI or changing pipeline triggers, job commands, control scripts, runners or trust boundaries such as permissions. Ordinary source or test edits under unchanged jobs do not by themselves trigger an audit. Follow the review approval gates. Avoid claiming independent validation if unavailable.
 
 A required review with unresolved blockers or incomplete coverage leaves the batch blocked. Preserve confirmed findings alongside any gaps and give the smallest next check. A `conditional-pass` still has blockers.
 
